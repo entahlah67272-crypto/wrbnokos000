@@ -487,6 +487,17 @@ export async function getOceanMainOrderStatus(orderId) {
   const finalStatus = otpCode ? "received" : status;
   const sms = otpCode ? `Kode OTP: ${otpCode}` : finalStatus === "waiting" ? "Kode OTP: Menunggu" : rawSms;
 
+  if (otpCode) {
+    try {
+      await setOceanMainOrderStatus(resolvedOrderId || normalizedOrderId, "finish");
+    } catch (error) {
+      console.warn("[OceanSimMain] Failed to auto-finish order after OTP received.", {
+        orderId: resolvedOrderId || normalizedOrderId,
+        error: error?.message || String(error)
+      });
+    }
+  }
+
   const result = {
     orderId: resolvedOrderId,
     number,
