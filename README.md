@@ -86,21 +86,25 @@ Fokus project ini adalah membuat satu panel yang rapi untuk operasional layanan:
 
 ## Tech Stack
 
-| Layer | Teknologi |
-| --- | --- |
-| Framework | Next.js 16 App Router |
-| Frontend | React 19, Bootstrap 5, Bootstrap Icons |
-| UI Utilities | SweetAlert2, Lottie React, Recharts |
-| State Management | Zustand |
-| Data Fetching | TanStack React Query, SWR, Axios |
-| Backend Runtime | Node.js, Next.js Route Handlers |
-| Auth & Security | bcryptjs, WebAuthn, CSRF guard, OAuth Google/GitHub, Telegram login |
-| Payment & QR | Pakasir integration, QRCode |
-| Email | SendGrid |
-| Telegram | node-telegram-bot-api, GramJS |
-| AI | Google GenAI / Gemini API |
-| Config | dotenv, environment variables |
-| Tooling | ESLint, custom dev/start scripts |
+<p align="center">
+  <img src="https://skillicons.dev/icons?i=nextjs,react,bootstrap,nodejs,js,html,css,github,vercel" alt="Core tech stack icons" />
+</p>
+
+| Icon | Layer | Teknologi | Peran |
+| --- | --- | --- | --- |
+| <img src="https://img.shields.io/badge/-Next.js-000000?style=flat-square&logo=nextdotjs&logoColor=white" alt="Next.js" /> | Framework | Next.js 16 App Router | Routing, SSR, API routes, dan build production |
+| <img src="https://img.shields.io/badge/-React-61dafb?style=flat-square&logo=react&logoColor=111827" alt="React" /> | Frontend | React 19 | UI interaktif untuk user, admin, reseller, dan status page |
+| <img src="https://img.shields.io/badge/-Bootstrap-7952b3?style=flat-square&logo=bootstrap&logoColor=white" alt="Bootstrap" /> | Styling | Bootstrap 5, Bootstrap Icons, CSS custom | Layout responsif, komponen, icon UI, dan tema |
+| <img src="https://img.shields.io/badge/-Node.js-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js" /> | Backend Runtime | Node.js, Next.js Route Handlers | Endpoint API, integrasi provider, cron, dan server runtime |
+| <img src="https://img.shields.io/badge/-Zustand-111827?style=flat-square&logo=react&logoColor=white" alt="Zustand" /> | State Management | Zustand | State client yang ringan untuk auth, settings, dan UI |
+| <img src="https://img.shields.io/badge/-TanStack-ff4154?style=flat-square&logo=reactquery&logoColor=white" alt="TanStack Query" /> | Data Fetching | TanStack React Query, SWR, Axios | Fetching, cache, polling status OTP, dan request HTTP |
+| <img src="https://img.shields.io/badge/-Security-0f172a?style=flat-square&logo=webauthn&logoColor=white" alt="Security" /> | Auth & Security | bcryptjs, WebAuthn, CSRF guard, OAuth Google/GitHub, Telegram login | Login aman, OTP, passkey, dan proteksi request |
+| <img src="https://img.shields.io/badge/-Payment-16a34a?style=flat-square&logo=qrcode&logoColor=white" alt="Payment and QR" /> | Payment & QR | Pakasir integration, QRCode | Top up saldo, invoice, QR payment, dan validasi pembayaran |
+| <img src="https://img.shields.io/badge/-SendGrid-1a82e2?style=flat-square&logo=maildotru&logoColor=white" alt="SendGrid" /> | Email | SendGrid | Email OTP, reset password, dan notifikasi akun |
+| <img src="https://img.shields.io/badge/-Telegram-26a5e4?style=flat-square&logo=telegram&logoColor=white" alt="Telegram" /> | Telegram | node-telegram-bot-api, GramJS | Bot login, notifikasi order/OTP, dan session Telegram admin |
+| <img src="https://img.shields.io/badge/-Gemini-8e75b2?style=flat-square&logo=googlegemini&logoColor=white" alt="Gemini" /> | AI | Google GenAI / Gemini API | Fitur asisten AI dan integrasi model generatif |
+| <img src="https://img.shields.io/badge/-dotenv-ecd53f?style=flat-square&logo=dotenv&logoColor=111827" alt="dotenv" /> | Config | dotenv, environment variables | Konfigurasi secret, provider API key, OAuth, dan runtime |
+| <img src="https://img.shields.io/badge/-ESLint-4b32c3?style=flat-square&logo=eslint&logoColor=white" alt="ESLint" /> | Tooling | ESLint, custom dev/start scripts | Linting, development server, dan production start script |
 
 ## Quick Start
 
