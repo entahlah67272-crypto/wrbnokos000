@@ -4,10 +4,11 @@ import { readDb } from "@/lib/db";
 import { getOtpCepatCountries } from "@/lib/otpcepat";
 import { getJasaOtpCountries } from "@/lib/jasaotp";
 import { getOceanMainCountries } from "@/lib/oceansim-main";
-import { getRuangOtpIndoCountries } from "@/lib/ruangotp-indo";
+import { getRuangOtpCountries } from "@/lib/ruangotp";
 import { getRumahOtpCountries } from "@/lib/rumahotp";
 import { getJasaOtpV1Countries } from "@/lib/jasaotp-v1";
 import { getNoktelCountries } from "@/lib/noktel";
+import { getOtpinstanCountries } from "@/lib/otpinstan";
 import { getMaintenanceResponse } from "@/lib/maintenance";
 import { resolveNokosServer } from "@/lib/nokos-server";
 import { getSiteSettingsFromDb } from "@/lib/site-settings";
@@ -38,11 +39,11 @@ export async function GET(request) {
     let countries = [];
     if (server.key === "otpcepat") {
       countries = await getOtpCepatCountries();
-    } else if (server.key === "ruangotpindo") {
+    } else if (server.key === "ruangotp") {
       if (!serviceId) {
         return NextResponse.json({ countries: [], server });
       }
-      countries = await getRuangOtpIndoCountries(serviceId);
+      countries = await getRuangOtpCountries(serviceId);
     } else if (server.key === "rumahotp") {
       if (!serviceId) {
         return NextResponse.json({ countries: [], server });
@@ -56,6 +57,8 @@ export async function GET(request) {
       countries = await getJasaOtpV1Countries();
     } else if (server.key === "noktel") {
       countries = await getNoktelCountries(serviceId);
+    } else if (server.key === "otpinstan") {
+      countries = await getOtpinstanCountries();
     } else {
       return NextResponse.json({ message: "Server ini belum didukung." }, { status: 400 });
     }

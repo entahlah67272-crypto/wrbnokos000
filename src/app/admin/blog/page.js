@@ -347,7 +347,7 @@ export default function AdminBlogPage() {
               <h2 className="h6 mb-3">Preview Gambar</h2>
               {previewUrl ? (
                 <>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  { }
                   <img src={previewUrl} alt="Preview blog" className="img-fluid rounded border" />
                 </>
               ) : (

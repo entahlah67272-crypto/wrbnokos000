@@ -18,12 +18,14 @@ import {
   getOceanMainServices
 } from "@/lib/oceansim-main";
 import {
-  createRuangOtpIndoOrder,
-  getRuangOtpIndoCountries,
-  getRuangOtpIndoProviders,
-  getRuangOtpIndoServices,
-  setRuangOtpIndoOrderStatus
-} from "@/lib/ruangotp-indo";
+  createRuangOtpOrder,
+  getRuangOtpCountries,
+  getRuangOtpOperators,
+  getRuangOtpServices,
+  setRuangOtpOrderStatus,
+  setupAutoCancelTimer,
+  clearAutoCancelTimer
+} from "@/lib/ruangotp";
 import {
   createRumahOtpOrder,
   getRumahOtpCountries,
@@ -39,6 +41,13 @@ import {
   setJasaOtpV1OrderStatus
 } from "@/lib/jasaotp-v1";
 import { setVirtuSimOrderStatus } from "@/lib/virtusim";
+import {
+  createOtpinstanOrder,
+  getOtpinstanCountries,
+  getOtpinstanOperators,
+  getOtpinstanServices,
+  setOtpinstanOrderStatus
+} from "@/lib/otpinstan";
 
 export function normalizeText(value) {
   return String(value || "")
@@ -193,8 +202,9 @@ export async function rollbackProviderOrder(sourceKey, orderId) {
       return;
     }
 
-    if (normalizedSource === "ruangotpindo") {
-      await setRuangOtpIndoOrderStatus(normalizedOrderId, "cancel");
+    if (normalizedSource === "ruangotp") {
+      await setRuangOtpOrderStatus(normalizedOrderId, "cancel");
+      clearAutoCancelTimer(normalizedOrderId);
       return;
     }
 
@@ -210,6 +220,11 @@ export async function rollbackProviderOrder(sourceKey, orderId) {
 
     if (normalizedSource === "jasaotpv1") {
       await setJasaOtpV1OrderStatus(normalizedOrderId, "cancel");
+      return;
+    }
+
+    if (normalizedSource === "otpinstan") {
+      await setOtpinstanOrderStatus(normalizedOrderId, "cancel");
       return;
     }
   } catch {
@@ -362,36 +377,43 @@ export async function preparePurchaseContext({
     };
   }
 
-  if (sourceKey === "ruangotpindo") {
-    const services = await getRuangOtpIndoServices();
+  if (sourceKey === "ruangotp") {
+    const services = await getRuangOtpServices();
     const service = findServiceById(services, serviceId);
     if (!service) {
       throw createHttpError("Layanan tidak valid.", 400);
     }
 
-    const countries = await getRuangOtpIndoCountries(String(service.serviceId));
+    const countries = await getRuangOtpCountries(String(service.serviceId));
     const country = findCountryByNumberId(countries, countryNumberId);
     if (!country) {
       throw createHttpError("Negara tidak valid.", 400);
     }
 
     const normalizedCountryNumberId = toNonNegativeInteger(country?.numberId ?? country?.id);
-    const operators = await getRuangOtpIndoProviders(normalizedCountryNumberId);
-    const selectedOperator = findOperatorById(operators, operatorId);
-    if (!selectedOperator) {
-      throw createHttpError("Operator tidak tersedia untuk negara ini.", 400);
-    }
-
+    const normalizedProviderId = toPositiveInteger(providerId);
+    
+    // Get pricelist and select provider entry
     const pricelist = Array.isArray(country?.pricelist) ? country.pricelist : [];
     if (!pricelist.length) {
       throw createHttpError("Stok nomor untuk negara ini sedang kosong.", 400);
     }
 
-    const normalizedProviderId = toPositiveInteger(providerId);
-    const selectedPriceEntry =
-      pricelist.find((item) => toPositiveInteger(item?.providerId) === normalizedProviderId) || pricelist[0];
-    if (!selectedPriceEntry?.productCode) {
-      throw createHttpError("Product code tidak ditemukan untuk negara ini.", 400);
+    const selectedPriceEntry = normalizedProviderId 
+      ? pricelist.find((item) => toPositiveInteger(item?.providerId) === normalizedProviderId)
+      : pricelist[0];
+    
+    if (!selectedPriceEntry) {
+      throw createHttpError("Provider tidak ditemukan untuk negara ini.", 400);
+    }
+
+    const resolvedProviderId = toPositiveInteger(selectedPriceEntry?.providerId);
+    
+    // Get operators for the selected provider
+    const operators = await getRuangOtpOperators(String(country?.countryName || ""), resolvedProviderId);
+    const selectedOperator = findOperatorById(operators, operatorId);
+    if (!selectedOperator) {
+      throw createHttpError("Operator tidak tersedia untuk negara ini.", 400);
     }
 
     const catalogPrice = resolveCatalogPrice(selectedPriceEntry?.price, expectedPrice);
@@ -399,7 +421,6 @@ export async function preparePurchaseContext({
       throw createHttpError("Harga layanan tidak valid.", 400);
     }
 
-    const resolvedProviderId = toPositiveInteger(selectedPriceEntry?.providerId);
     return {
       source: sourceKey,
       serverId: server.id,
@@ -407,17 +428,19 @@ export async function preparePurchaseContext({
       serviceId: String(service.serviceId),
       serviceName: String(service.serviceName || service.serviceId),
       countryNumberId: normalizedCountryNumberId,
-      country: String(country.name || "Unknown"),
+      country: String(country.countryName || "Unknown"),
       providerId: resolvedProviderId,
       operatorId: String(selectedOperator.operatorId || operatorId),
       expectedPrice: toPositiveInteger(expectedPrice),
       catalogPrice,
       createOrder: () =>
-        createRuangOtpIndoOrder({
-          productCode: String(selectedPriceEntry.productCode),
+        createRuangOtpOrder({
+          numberId: normalizedCountryNumberId,
+          providerId: resolvedProviderId,
           operatorId: String(selectedOperator.operatorId || operatorId),
           expectedPrice: toPositiveInteger(expectedPrice) || catalogPrice
-        })
+        }),
+      setupAutoCancel: (orderId) => setupAutoCancelTimer(orderId)
     };
   }
 
@@ -518,6 +541,85 @@ export async function preparePurchaseContext({
       catalogPrice,
       createOrder: () =>
         createJasaOtpV1Order({
+          countryId: normalizedCountryNumberId,
+          serviceId: String(service.serviceId),
+          operatorId: String(selectedOperator.operatorId || operatorId)
+        })
+    };
+  }
+
+  if (sourceKey === "otpinstan") {
+    const countries = await getOtpinstanCountries();
+    const country = findCountryByNumberId(countries, countryNumberId);
+    if (!country) {
+      throw createHttpError("Negara tidak valid.", 400);
+    }
+
+    const normalizedCountryNumberId = toNonNegativeInteger(country?.numberId ?? country?.id);
+    const allServices = await getOtpinstanServices();
+    // Filter services by selected country
+    const countryServices = (Array.isArray(allServices) ? allServices : []).filter(
+      (item) => toNonNegativeInteger(item?.countryId) === normalizedCountryNumberId
+    );
+
+    const service = findServiceById(countryServices, serviceId);
+    if (!service) {
+      throw createHttpError("Layanan tidak tersedia untuk negara ini.", 400);
+    }
+
+    // Extract service type from the composite serviceId
+    const serviceTypeParts = String(service.serviceId || "").split(":");
+    const serviceType = serviceTypeParts.length > 1 ? serviceTypeParts[1] : String(service.service || "");
+
+    // Get operators for this country and service combination
+    const operators = await getOtpinstanOperators(normalizedCountryNumberId, serviceType);
+    const selectedOperator = findOperatorById(operators, operatorId);
+    if (!selectedOperator) {
+      // If no specific operator found, fallback to "any"
+      const anyOperator = {
+        operatorId: "any",
+        name: "Any (Acak)"
+      };
+      return {
+        source: sourceKey,
+        serverId: server.id,
+        server: getServerLabel(server),
+        serviceId: String(service.serviceId),
+        serviceName: String(service.serviceName || service.serviceId),
+        countryNumberId: normalizedCountryNumberId,
+        country: String(country.name || "Unknown"),
+        providerId: 0,
+        operatorId: "any",
+        expectedPrice: toPositiveInteger(expectedPrice),
+        catalogPrice: resolveCatalogPrice(service?.price, expectedPrice),
+        createOrder: () =>
+          createOtpinstanOrder({
+            countryId: normalizedCountryNumberId,
+            serviceId: String(service.serviceId),
+            operatorId: "any"
+          })
+      };
+    }
+
+    const catalogPrice = resolveCatalogPrice(service?.price, expectedPrice);
+    if (!catalogPrice) {
+      throw createHttpError("Harga layanan tidak valid.", 400);
+    }
+
+    return {
+      source: sourceKey,
+      serverId: server.id,
+      server: getServerLabel(server),
+      serviceId: String(service.serviceId),
+      serviceName: String(service.serviceName || service.serviceId),
+      countryNumberId: normalizedCountryNumberId,
+      country: String(country.name || "Unknown"),
+      providerId: 0,
+      operatorId: String(selectedOperator.operatorId || operatorId),
+      expectedPrice: toPositiveInteger(expectedPrice),
+      catalogPrice,
+      createOrder: () =>
+        createOtpinstanOrder({
           countryId: normalizedCountryNumberId,
           serviceId: String(service.serviceId),
           operatorId: String(selectedOperator.operatorId || operatorId)

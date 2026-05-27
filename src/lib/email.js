@@ -1,5 +1,6 @@
 import sgMail from "@sendgrid/mail";
 import { buildRequestMetadataEmailHtml } from "@/lib/request-metadata";
+import { getConfiguredSiteUrl } from "@/lib/site-url";
 
 if (process.env.SENDGRID_API_KEY) {
   sgMail.setApiKey(process.env.SENDGRID_API_KEY);
@@ -377,5 +378,56 @@ export async function sendAccountVerificationEmail(to, name, verificationLink, l
   } catch (error) {
     console.error("[Email] Failed:", error);
     throw new Error("Gagal mengirim email verifikasi akun.");
+  }
+}
+
+export async function sendWhatsAppVerificationEmail(to, name, code, lang = "id") {
+  if (!process.env.SENDGRID_API_KEY) {
+    console.warn("[Email] SENDGRID_API_KEY tidak dikonfigurasi.");
+    return false;
+  }
+
+  const normalizedLang = normalizeEmailLanguage(lang);
+  const siteUrl = getConfiguredSiteUrl();
+  
+  const content = `
+    <h2 style="margin-top: 0; margin-bottom: 14px; color: #064e3b; font-size: 24px; line-height: 1.3;">Halo ${name},</h2>
+    <p style="margin: 0 0 16px; color: #334155; line-height: 1.75;">Kami menerima permintaan untuk menautkan nomor WhatsApp Anda ke akun ARYANOKOS.</p>
+
+    <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 16px; text-align: center; margin: 30px 0; padding: 24px 18px;">
+      <p style="color: #047857; font-size: 12px; font-weight: 700; letter-spacing: 1px; margin: 0 0 12px 0; text-transform: uppercase;">Kode Verifikasi Penautan WhatsApp Anda</p>
+      <div style="font-size: 36px; line-height: 1.2; font-weight: 800; color: #065f46; letter-spacing: 6px; font-family: 'Courier New', Courier, monospace;">
+        ${code}
+      </div>
+    </div>
+
+    <p style="${NOTICE_STYLE}">
+      Kode ini berlaku selama <strong>10 menit</strong>. Silakan kirimkan kode verifikasi ini kembali di chat WhatsApp bot kami untuk menyelesaikan proses penautan akun Anda. Jangan bagikan kode ini kepada siapa pun demi keamanan akun Anda.
+    </p>
+
+    <div style="${LINK_BOX_STYLE}; text-align: center; margin-top: 20px;">
+      <strong>Ingin membuka situs ARYANOKOS?</strong><br>
+      <a href="${siteUrl}" style="${LINK_STYLE}">${siteUrl}</a>
+    </div>
+
+    <p style="margin: 20px 0 0; color: #64748b; line-height: 1.7; font-size: 14px;">Bukan Anda yang meminta penautan ini? Anda dapat mengabaikan email ini dan akun Anda akan tetap aman.</p>
+    <p style="margin: 24px 0 0; font-weight: 700; color: #064e3b;">Tim ARYANOKOS</p>
+  `;
+
+  const msg = {
+    to,
+    from: process.env.SENDGRID_FROM_EMAIL || "noreply@aryanokos.com",
+    subject: `[ARYANOKOS] Kode Verifikasi Penautan WhatsApp`,
+    html: buildEmailWrapper("Verifikasi Tautan WhatsApp", content, normalizedLang),
+    replyTo: process.env.SENDGRID_REPLY_TO || "support@aryanokos.com"
+  };
+
+  try {
+    await sgMail.send(msg);
+    console.log(`[Email] Success: WhatsApp Link Verification to ${to}`);
+    return true;
+  } catch (error) {
+    console.error("[Email] Failed to send WhatsApp verification email:", error);
+    return false;
   }
 }

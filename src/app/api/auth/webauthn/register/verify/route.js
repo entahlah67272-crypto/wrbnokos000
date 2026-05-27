@@ -131,6 +131,7 @@ export async function POST(request) {
         expectedChallenge,
         expectedOrigin: expectedOrigins.length === 1 ? expectedOrigins[0] : expectedOrigins,
         expectedRPID: rpID,
+        requireUserVerification: false,
       });
       console.log("[WEBAUTHN] Registration verification successful:", { 
         verified: verification.verified,

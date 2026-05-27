@@ -3,6 +3,8 @@ import { verifyOtp, resendOtp } from "@/lib/otp-auth";
 import { updateDb } from "@/lib/db";
 import { createSession, setSessionCookie, rememberLastLoginMethod, sanitizeUser } from "@/lib/auth";
 import { getRequestMetadata } from "@/lib/request-metadata";
+import { generateId } from "@/lib/security";
+import { createUniqueReferralCode } from "@/lib/referral";
 
 export async function POST(request) {
   const { sessionId, otp, action } = await request.json();
@@ -38,6 +40,9 @@ export async function POST(request) {
       if (provider === "telegram" && userData.telegramId) {
         return u.telegramId === userData.telegramId;
       }
+      if ((provider === "whatsapp" || provider === "whatsapp_register") && userData.whatsapp) {
+        return u.whatsapp === userData.whatsapp;
+      }
       return u.email === userData.email;
     });
 
@@ -45,6 +50,9 @@ export async function POST(request) {
       existingUser.lastLogin = new Date().toISOString();
       if (userData.email && !existingUser.email) {
         existingUser.email = userData.email;
+      }
+      if (userData.whatsapp && !existingUser.whatsapp) {
+        existingUser.whatsapp = userData.whatsapp;
       }
       if (userData.name && !existingUser.name) {
         existingUser.name = userData.name;
@@ -55,21 +63,31 @@ export async function POST(request) {
       user = existingUser;
     } else {
       user = {
-        id: userData.id,
-        email: userData.email,
+        id: userData.id || generateId("usr"),
+        email: userData.email || "",
+        whatsapp: userData.whatsapp || "",
         name: userData.name || "",
+        passwordHash: userData.passwordHash || "",
+        passwordSalt: userData.passwordSalt || "",
         avatarUrl: userData.avatarUrl || "",
         googleId: provider === "google" ? userData.googleId : null,
         githubId: provider === "github" ? userData.githubId : null,
         telegramId: provider === "telegram" ? userData.telegramId : null,
         status: "active",
-        emailVerified: true,
+        emailVerified: userData.email ? true : false,
+        whatsappVerified: userData.whatsapp ? true : false,
+        balance: 0,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
         lastLogin: new Date().toISOString(),
         role: "user",
-        language: userData.language || "id"
+        language: userData.language || "id",
+        referralCode: "",
+        referredBy: userData.referredBy || "",
+        referredByCode: userData.referredByCode || "",
+        referredAt: userData.referredAt || ""
       };
+      user.referralCode = createUniqueReferralCode(user, db.users);
       db.users.push(user);
     }
   });

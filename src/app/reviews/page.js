@@ -10,6 +10,7 @@ import useSiteSettings from "@/hooks/useSiteSettings";
 import useMaintenanceStatus from "@/hooks/useMaintenanceStatus";
 import { useJsonLdSchemas } from "@/hooks/useJsonLdSchema";
 import { getLocale, getUiCopy } from "@/lib/ui-copy";
+import { censorProfanity } from "@/lib/sanitization";
 import { generateBreadcrumbSchema, generateFAQSchema, generateAggregateRatingSchema } from "@/lib/schema-generator";
 
 function formatReviewDate(value, locale = "id-ID") {
@@ -168,7 +169,7 @@ export default function ReviewsPage() {
                       ))}
                     </div>
                   </div>
-                  <p>{review.comment || "-"}</p>
+                  <p>{censorProfanity(review.comment || "") || "-"}</p>
                 </article>
               ))}
             </div>

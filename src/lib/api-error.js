@@ -7,6 +7,18 @@ const PROVIDER_TO_SERVER_LABEL = [
   [/rumahotp/gi, "Server 5"]
 ];
 
+function safeString(value) {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "string") return value;
+  // Prevent crashing when some APIs return object/number for message fields
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+
+
 export function sanitizeNotificationText(message) {
   let output = String(message || "");
   PROVIDER_TO_SERVER_LABEL.forEach(([pattern, replacement]) => {
@@ -37,7 +49,7 @@ function toSourceLabel(source) {
     return "Server 2";
   }
 
-  if (normalized === "ruangotpindo") {
+  if (normalized === "ruangotp") {
     return "Server 4";
   }
 
@@ -54,7 +66,10 @@ function toSourceLabel(source) {
 
 export function formatApiErrorMessage(payload, fallbackMessage) {
   const data = payload && typeof payload === "object" ? payload : {};
-  const baseMessage = sanitizeNotificationText(String(data.message || data.error || fallbackMessage || "Terjadi kesalahan."));
+  const baseMessage = sanitizeNotificationText(
+    safeString(data.message || data.error || fallbackMessage || "Terjadi kesalahan.")
+  );
+
   const sourceLabel = toSourceLabel(data.source);
   if (!sourceLabel) {
     return baseMessage;

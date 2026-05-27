@@ -83,7 +83,7 @@ export function extractOtpCodeFromMessage(value) {
     }
   }
 
-  return "";
+  return "";  
 }
 
 export function hasWaitingOtpText(value) {

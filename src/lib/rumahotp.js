@@ -1,7 +1,9 @@
 import axios from "axios";
+import chalk from "chalk";
 import { getProxyImageUrl } from "@/lib/image-proxy";
 import { hasWaitingOtpText, extractOtpCodeFromMessage } from "@/lib/purchase-status";
 
+const TAG = chalk.bgMagenta.black.bold(" RumahOTP ");
 const DEFAULT_RUMAHOTP_BASE_URL = "https://www.rumahotp.io/api/v2";
 const DEFAULT_RUMAHOTP_STATUS_BASE_URL = "https://www.rumahotp.io/api/v1";
 const DEFAULT_RUMAHOTP_TIMEOUT_MS = 120000;
@@ -159,6 +161,13 @@ async function rumahOtpGet(path, params = {}, options = {}) {
     url.searchParams.set(key, String(value));
   });
 
+  console.log(
+    TAG,
+    chalk.cyan("GET"),
+    chalk.white(url.toString()),
+    chalk.gray(JSON.stringify(params))
+  );
+
   try {
     const response = await axios({
       method: "GET",
@@ -172,12 +181,27 @@ async function rumahOtpGet(path, params = {}, options = {}) {
     });
 
     const payload = response?.data;
+
+    console.log(
+      TAG,
+      chalk.green("✔ Response"),
+      chalk.white(path),
+      chalk.gray(`status=${response?.status}`)
+    );
+
     assertSuccessfulPayload(payload);
     return payload;
   } catch (error) {
     const status = error?.response?.status || error?.status || (error?.code === "ECONNABORTED" ? 504 : 502);
     const payload = error?.response?.data || error?.payload || null;
     const message = extractProviderMessage(payload, error?.message || "Gagal menghubungi provider RumahOTP.");
+
+    console.error(
+      TAG,
+      chalk.red(`✘ HTTP/Business Error [${status}]`),
+      chalk.yellow(message)
+    );
+
     throw createRumahOtpError(message, status, payload);
   }
 }
@@ -308,11 +332,14 @@ export async function getRumahOtpServices() {
   const cacheKey = "rumahotp:services";
   const cached = readProviderCache(cacheKey);
   if (cached) {
+    console.log(TAG, chalk.magenta("[CACHE HIT]"), chalk.gray(cacheKey));
     return cached;
   }
+  console.log(TAG, chalk.yellow("[CACHE MISS]"), chalk.gray(cacheKey));
 
   const payload = await rumahOtpGet("/services");
   const services = normalizeServices(payload?.data);
+  console.log(TAG, chalk.green(`✔ Services loaded: ${services.length}`));
   writeProviderCache(cacheKey, services);
   return services;
 }
@@ -326,13 +353,16 @@ export async function getRumahOtpCountries(serviceId) {
   const cacheKey = `rumahotp:countries:${normalizedServiceId}`;
   const cached = readProviderCache(cacheKey);
   if (cached) {
+    console.log(TAG, chalk.magenta("[CACHE HIT]"), chalk.gray(cacheKey));
     return cached;
   }
+  console.log(TAG, chalk.yellow("[CACHE MISS]"), chalk.gray(cacheKey));
 
   const payload = await rumahOtpGet("/countries", {
     service_id: normalizedServiceId
   });
   const countries = normalizeCountries(payload?.data);
+  console.log(TAG, chalk.green(`✔ Countries loaded: ${countries.length}`), chalk.gray(`serviceId=${normalizedServiceId}`));
   writeProviderCache(cacheKey, countries);
   return countries;
 }
@@ -352,14 +382,17 @@ export async function getRumahOtpProviders(countryName, providerId) {
   const cacheKey = `rumahotp:operators:${normalizeText(normalizedCountry)}:${normalizedProviderId}`;
   const cached = readProviderCache(cacheKey);
   if (cached) {
+    console.log(TAG, chalk.magenta("[CACHE HIT]"), chalk.gray(cacheKey));
     return cached;
   }
+  console.log(TAG, chalk.yellow("[CACHE MISS]"), chalk.gray(cacheKey));
 
   const payload = await rumahOtpGet("/operators", {
     country: normalizedCountry,
     provider_id: normalizedProviderId
   });
   const providers = normalizeProviders(payload?.data);
+  console.log(TAG, chalk.green(`✔ Providers loaded: ${providers.length}`), chalk.gray(`country=${normalizedCountry} providerId=${normalizedProviderId}`));
   writeProviderCache(cacheKey, providers);
   return providers;
 }
@@ -368,6 +401,12 @@ export async function createRumahOtpOrder({ numberId, providerId, operatorId }) 
   const normalizedNumberId = toPositiveInteger(numberId);
   const normalizedProviderId = toPositiveInteger(providerId);
   const normalizedOperatorId = String(operatorId || "").trim();
+
+  console.log(
+    TAG,
+    chalk.blue("➕ Create Order"),
+    chalk.white(`numberId=${normalizedNumberId} providerId=${normalizedProviderId} operatorId=${normalizedOperatorId}`)
+  );
 
   if (!normalizedNumberId) {
     throw createRumahOtpError("Number id tidak valid.", 400);
@@ -392,8 +431,21 @@ export async function createRumahOtpOrder({ numberId, providerId, operatorId }) 
   const number = readFirstText(order?.phone_number, order?.number, order?.phone);
   const initialStatus = normalizeOrderStatus(order?.status);
   if (!orderId || !number) {
+    console.error(
+      TAG,
+      chalk.red("✘ Order incomplete"),
+      chalk.yellow(payload?.message || "-")
+    );
     throw createRumahOtpError("Response order RumahOTP tidak lengkap.", 502, payload);
   }
+
+  console.log(
+    TAG,
+    chalk.green("✔ Order Created"),
+    chalk.white(`orderId=${orderId}`),
+    chalk.cyan(`number=${number}`),
+    chalk.gray(`price=${order?.price}`)
+  );
 
   return {
     orderId,
@@ -413,6 +465,8 @@ export async function getRumahOtpOrderStatus(orderId) {
     throw createRumahOtpError("Order id tidak valid.", 400);
   }
 
+  console.log(TAG, chalk.blue("🔍 Check Status"), chalk.white(`orderId=${normalizedOrderId}`));
+
   const payload = await rumahOtpGet(
     "/orders/get_status",
     {
@@ -424,6 +478,11 @@ export async function getRumahOtpOrderStatus(orderId) {
   const data = payload?.data;
   const resolvedOrderId = String(data?.order_id || normalizedOrderId).trim();
   if (!resolvedOrderId) {
+    console.error(
+      TAG,
+      chalk.red("✘ Status check incomplete"),
+      chalk.yellow(payload?.message || "-")
+    );
     throw createRumahOtpError("Response status RumahOTP tidak lengkap.", 502, payload);
   }
 
@@ -445,6 +504,24 @@ export async function getRumahOtpOrderStatus(orderId) {
     ? rawSms 
     : (otpCode ? `Kode OTP: ${otpCode}` : (status === "waiting" ? "Silahkan copy dan daftarkan number! Menunggu OTP..." : ""));
 
+  if (otpCode) {
+    console.log(
+      TAG,
+      chalk.green("✔ OTP Received"),
+      chalk.white(`orderId=${resolvedOrderId}`),
+      chalk.cyan(`otp=${otpCode}`)
+    );
+  } else if (status === "waiting") {
+    console.log(TAG, chalk.yellow("⏳ Waiting OTP"), chalk.gray(`orderId=${resolvedOrderId}`));
+  } else {
+    console.log(
+      TAG,
+      chalk.cyan("ℹ Status updated"),
+      chalk.white(`orderId=${resolvedOrderId}`),
+      chalk.gray(`status=${status}`)
+    );
+  }
+
   return {
     orderId: resolvedOrderId,
     number,
@@ -457,6 +534,13 @@ export async function getRumahOtpOrderStatus(orderId) {
 export async function setRumahOtpOrderStatus(orderId, status) {
   const normalizedOrderId = String(orderId || "").trim();
   const normalizedStatus = normalizeText(status);
+
+  console.log(
+    TAG,
+    chalk.blue("🚫 Set Order Status"),
+    chalk.white(`orderId=${normalizedOrderId}`),
+    chalk.gray(`targetStatus=${status}`)
+  );
 
   if (!normalizedOrderId) {
     throw createRumahOtpError("Order id tidak valid.", 400);
@@ -471,6 +555,7 @@ export async function setRumahOtpOrderStatus(orderId, status) {
   }
 
   if (!["cancel", "done", "resend"].includes(providerStatus)) {
+    console.error(TAG, chalk.red("✘ Invalid providerStatus"), chalk.yellow(providerStatus));
     throw createRumahOtpError("Status update RumahOTP hanya mendukung cancel, done, atau resend.", 400);
   }
 
@@ -483,10 +568,20 @@ export async function setRumahOtpOrderStatus(orderId, status) {
     { version: "v1" }
   );
 
+  const returnedOrderId = String(payload?.data?.order_id || normalizedOrderId).trim();
+  const finalStatus = normalizeOrderStatus(payload?.data?.status || providerStatus);
+
+  console.log(
+    TAG,
+    chalk.green("✔ Order Status Updated"),
+    chalk.white(`orderId=${returnedOrderId}`),
+    chalk.cyan(`status=${finalStatus}`)
+  );
+
   return {
     status: true,
     message: extractProviderMessage(payload, "Status order RumahOTP berhasil diperbarui."),
-    orderId: String(payload?.data?.order_id || normalizedOrderId).trim(),
-    providerStatus: normalizeOrderStatus(payload?.data?.status || providerStatus)
+    orderId: returnedOrderId,
+    providerStatus: finalStatus
   };
 }

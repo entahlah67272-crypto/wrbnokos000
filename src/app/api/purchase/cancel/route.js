@@ -8,6 +8,8 @@ import { setOceanMainOrderStatus } from "@/lib/oceansim-main";
 import { setRuangOtpIndoOrderStatus } from "@/lib/ruangotp-indo";
 import { setRumahOtpOrderStatus } from "@/lib/rumahotp";
 import { setNoktelOrderStatus } from "@/lib/noktel";
+import { setOtpinstanOrderStatus } from "@/lib/otpinstan";
+import { setJasaOtpV1OrderStatus } from "@/lib/jasaotp-v1";
 import { getEffectivePurchaseStatus, sanitizePurchaseForUser } from "@/lib/purchase-status";
 
 const WAITING_STATUSES = new Set(["waiting", "pending", "active"]);
@@ -58,6 +60,10 @@ export async function POST(request) {
         providerCancelResult = await setRumahOtpOrderStatus(orderId, "cancel");
       } else if (sourceKey === "noktel") {
         providerCancelResult = await setNoktelOrderStatus(orderId, "cancel");
+      } else if (sourceKey === "otpinstan") {
+        providerCancelResult = await setOtpinstanOrderStatus(orderId, "cancel");
+      } else if (sourceKey === "jasaotpv1") {
+        providerCancelResult = await setJasaOtpV1OrderStatus(orderId, "cancel");
       } else {
         providerCancelResult = await setOceanSimOrderStatus(orderId, "cancel");
       }

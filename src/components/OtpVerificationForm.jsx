@@ -12,6 +12,7 @@ export default function OtpVerificationForm({ sessionId, email, expiresAt, otpMe
   const inputRef = useRef(null);
 
   const isTelegram = String(otpMethod).toLowerCase() === "telegram";
+  const isWhatsapp = String(otpMethod).toLowerCase() === "whatsapp";
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -104,8 +105,8 @@ export default function OtpVerificationForm({ sessionId, email, expiresAt, otpMe
       }
 
       await showSuccessAlert(
-        isTelegram ? "OTP Terkirim (Telegram)" : "OTP Terkirim (Email)", 
-        isTelegram ? "Kode OTP baru telah dikirim ke Telegram Anda." : "Kode OTP baru telah dikirim ke email Anda."
+        isTelegram ? "OTP Terkirim (Telegram)" : isWhatsapp ? "OTP Terkirim (WhatsApp)" : "OTP Terkirim (Email)", 
+        isTelegram ? "Kode OTP baru telah dikirim ke Telegram Anda." : isWhatsapp ? "Kode OTP baru telah dikirim ke WhatsApp Anda." : "Kode OTP baru telah dikirim ke email Anda."
       );
       setOtp("");
       if (data.expiresAt && typeof onExpiresAtUpdate === "function") {
@@ -132,11 +133,18 @@ export default function OtpVerificationForm({ sessionId, email, expiresAt, otpMe
         <p style={{ color: "var(--muted)", fontSize: "14px" }}>
           {isTelegram 
             ? "Kami telah mengirim kode 6 digit ke Telegram Anda" 
+            : isWhatsapp
+            ? "Kami telah mengirim kode 6 digit ke WhatsApp Anda"
             : "Kami telah mengirim kode 6 digit ke email Anda"}
         </p>
-        {!isTelegram && email && (
+        {!isTelegram && !isWhatsapp && email && (
           <p style={{ color: "var(--text)", fontSize: "14px", fontWeight: "500", marginTop: "4px" }}>
             {email}
+          </p>
+        )}
+        {isWhatsapp && email && (
+          <p style={{ color: "var(--green)", fontSize: "14px", fontWeight: "600", marginTop: "4px" }}>
+            <i className="bi bi-whatsapp me-1"></i> {email}
           </p>
         )}
         {isTelegram && (

@@ -89,7 +89,7 @@ export default async function BlogPage() {
                 <div className="card h-100 shadow-sm kv-blog-card">
                   {blog.imageUrl ? (
                     <>
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      { }
                       <img
                         src={blog.imageUrl}
                         alt={blog.title}

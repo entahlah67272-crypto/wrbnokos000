@@ -9,7 +9,7 @@ export default function StatusPage({
   primaryHref = "/",
   primaryLabel = "Kembali ke Beranda",
   secondaryHref = "/login",
-  secondaryLabel = "Masuk"
+  secondaryLabel = "Masuk" 
 }) {
   return (
     <div style={{ 

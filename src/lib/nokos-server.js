@@ -22,7 +22,7 @@ const SERVER_CATALOG = [
   },
   {
     id: 4,
-    key: "ruangotpindo",
+    key: "ruangotp",
     name: "Server 4",
     providerName: "server4",
     defaultActive: true
@@ -46,6 +46,13 @@ const SERVER_CATALOG = [
     key: "noktel",
     name: "Server 7",
     providerName: "telegram",
+    defaultActive: true
+  },
+  {
+    id: 8,
+    key: "otpinstan",
+    name: "Server 8",
+    providerName: "otpinstan",
     defaultActive: true
   }
 ];

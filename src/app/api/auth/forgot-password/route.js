@@ -5,6 +5,14 @@ import { getEmailLanguageFromRequest, resolveEmailLanguage, sendResetPasswordEma
 import { verifyRecaptchaToken } from "@/lib/recaptcha";
 import { isValidEmail } from "@/lib/sanitization";
 import { getRequestMetadata } from "@/lib/request-metadata";
+import {
+  consumeAuthRateLimit,
+  getAuthRateLimitKey,
+  getClientIpFromRequest
+} from "@/lib/auth-rate-limit";
+
+const FORGOT_IP_LIMIT = Object.freeze({ limit: 10, windowMs: 15 * 60 * 1000 });
+const FORGOT_EMAIL_LIMIT = Object.freeze({ limit: 3, windowMs: 15 * 60 * 1000 });
 
 export async function POST(req) {
   try {
@@ -14,9 +22,38 @@ export async function POST(req) {
     const language = payload?.language;
     const requestLanguage = getEmailLanguageFromRequest(req);
     const requestMetadata = getRequestMetadata(req);
+    const clientIp = getClientIpFromRequest(req);
+
+    // Rate limit per IP
+    const ipRateLimit = consumeAuthRateLimit(
+      getAuthRateLimitKey("forgot-password:ip", clientIp),
+      FORGOT_IP_LIMIT
+    );
+    if (ipRateLimit.limited) {
+      const res = NextResponse.json(
+        { message: "Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi." },
+        { status: 429 }
+      );
+      res.headers.set("retry-after", String(ipRateLimit.retryAfterSeconds || 60));
+      return res;
+    }
 
     if (!email || !isValidEmail(email)) {
       return NextResponse.json({ message: "Format email tidak valid." }, { status: 400 });
+    }
+
+    // Rate limit per email
+    const emailRateLimit = consumeAuthRateLimit(
+      getAuthRateLimitKey("forgot-password:email", email),
+      FORGOT_EMAIL_LIMIT
+    );
+    if (emailRateLimit.limited) {
+      const res = NextResponse.json(
+        { message: "Terlalu banyak permintaan untuk email ini. Tunggu sebentar lalu coba lagi." },
+        { status: 429 }
+      );
+      res.headers.set("retry-after", String(emailRateLimit.retryAfterSeconds || 60));
+      return res;
     }
 
     // Verify reCAPTCHA when enabled
@@ -34,7 +71,7 @@ export async function POST(req) {
     const user = db.users.find((u) => u.email.toLowerCase() === email.toLowerCase());
 
     if (!user) {
-      return NextResponse.json({ 
+      return NextResponse.json({
         message: "Email tidak terdaftar di sistem kami.",
         statusKey: "forgot_error_not_found"
       }, { status: 404 });
@@ -53,7 +90,7 @@ export async function POST(req) {
         targetUser.language = emailLanguage;
         targetUser.updatedAt = new Date().toISOString();
       }
-      
+
       db.passwordResetTokens.push({
         email,
         token,
@@ -67,7 +104,7 @@ export async function POST(req) {
 
     await sendResetPasswordEmail(email, user.name || "User", resetLink, emailLanguage, requestMetadata);
 
-    return NextResponse.json({ 
+    return NextResponse.json({
       message: "Email ditemukan! Link atur ulang kata sandi telah dikirim ke email Anda.",
       statusKey: "forgot_success_found"
     });

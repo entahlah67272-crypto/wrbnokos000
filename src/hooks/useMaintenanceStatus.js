@@ -40,25 +40,23 @@ export default function useMaintenanceStatus() {
     refreshInterval: 2_000
   });
   
+  const maintenanceEnabled = 
+    typeof maintenanceData?.siteSettings?.maintenanceEnabled === "boolean"
+      ? maintenanceData.siteSettings.maintenanceEnabled
+      : siteSettings.maintenanceEnabled;
+  
+  const maintenanceMessage =
+    text(maintenanceData?.siteSettings?.maintenanceMessage) ||
+    text(siteSettings.maintenanceMessage) ||
+    DEFAULT_MAINTENANCE_MESSAGE;
+
   return useMemo(() => ({
-    enabled:
-      Boolean(
-        typeof maintenanceData?.siteSettings?.maintenanceEnabled === "boolean"
-          ? maintenanceData.siteSettings.maintenanceEnabled
-          : siteSettings.maintenanceEnabled
-      ) &&
-      !isAdmin &&
-      !isLoading,
-    message:
-      text(maintenanceData?.siteSettings?.maintenanceMessage) ||
-      text(siteSettings.maintenanceMessage) ||
-      DEFAULT_MAINTENANCE_MESSAGE
+    enabled: Boolean(maintenanceEnabled) && !isAdmin && !isLoading,
+    message: maintenanceMessage
   }), [
+    maintenanceEnabled,
+    maintenanceMessage,
     isAdmin,
-    isLoading,
-    maintenanceData?.siteSettings?.maintenanceEnabled,
-    maintenanceData?.siteSettings?.maintenanceMessage,
-    siteSettings.maintenanceEnabled,
-    siteSettings.maintenanceMessage
+    isLoading
   ]);
 }

@@ -4,10 +4,11 @@ import { readDb } from "@/lib/db";
 import { getOtpCepatOperators } from "@/lib/otpcepat";
 import { getJasaOtpProviders } from "@/lib/jasaotp";
 import { getOceanMainProviders } from "@/lib/oceansim-main";
-import { getRuangOtpIndoProviders } from "@/lib/ruangotp-indo";
+import { getRuangOtpOperators } from "@/lib/ruangotp";
 import { getRumahOtpProviders } from "@/lib/rumahotp";
 import { getJasaOtpV1Operators } from "@/lib/jasaotp-v1";
 import { getNoktelProviders } from "@/lib/noktel";
+import { getOtpinstanOperators } from "@/lib/otpinstan";
 import { getMaintenanceResponse } from "@/lib/maintenance";
 import { resolveNokosServer } from "@/lib/nokos-server";
 import { getSiteSettingsFromDb } from "@/lib/site-settings";
@@ -27,7 +28,15 @@ function shouldFallbackToAnyProvider(serverKey, error) {
   const status = Number(error?.status || 0);
   const message = String(error?.message || "").toLowerCase();
 
-  if (message.includes("operators") || message.includes("layanan") || status === 400 || status === 404) {
+  if (
+    message.includes("operators") ||
+    message.includes("layanan") ||
+    message.includes("operator") ||
+    message.includes("tidak ditemukan") ||
+    message.includes("not found") ||
+    status === 400 ||
+    status === 404
+  ) {
     return true;
   }
 
@@ -44,6 +53,7 @@ export async function GET(request) {
   const country = String(searchParams.get("country") || "").trim();
   const providerId = String(searchParams.get("providerId") || "").trim();
   const countryId = String(searchParams.get("countryId") || "").trim();
+  const service = String(searchParams.get("service") || "").trim();
   const requestedServerId = String(searchParams.get("serverId") || "").trim();
   const db = await readDb();
   const maintenanceResponse = getMaintenanceResponse(db, user);
@@ -75,12 +85,16 @@ export async function GET(request) {
       }
 
       providers = await getRumahOtpProviders(country, providerId);
-    } else if (server.key === "ruangotpindo") {
-      if (!countryId) {
+    } else if (server.key === "ruangotp") {
+      if (!country) {
         return NextResponse.json({ message: "Negara wajib diisi." }, { status: 400 });
       }
 
-      providers = await getRuangOtpIndoProviders(countryId);
+      if (!providerId) {
+        return NextResponse.json({ message: "Provider id wajib diisi." }, { status: 400 });
+      }
+
+      providers = await getRuangOtpOperators(country, providerId);
     } else if (server.key === "jasaotp") {
       if (!countryId) {
         return NextResponse.json({ message: "Negara wajib diisi." }, { status: 400 });
@@ -126,6 +140,25 @@ export async function GET(request) {
         return NextResponse.json({ message: "Negara wajib diisi." }, { status: 400 });
       }
       providers = await getNoktelProviders(countryId);
+    } else if (server.key === "otpinstan") {
+      if (!countryId) {
+        return NextResponse.json({ message: "Negara wajib diisi." }, { status: 400 });
+      }
+      if (!service) {
+        return NextResponse.json({ message: "Layanan wajib diisi." }, { status: 400 });
+      }
+      try {
+        providers = await getOtpinstanOperators(countryId, service);
+        // If providers is empty array (api returned no operators), fallback to [any]
+        if (!providers.length) {
+          providers = getAnyProviderFallback();
+        }
+      } catch (error) {
+        if (!shouldFallbackToAnyProvider("otpinstan", error)) {
+          throw error;
+        }
+        providers = getAnyProviderFallback();
+      }
     } else {
       return NextResponse.json({ message: "Server ini belum didukung." }, { status: 400 });
     }

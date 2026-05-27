@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import useSiteSettings from "@/hooks/useSiteSettings";
 
 function RobotIcon({ className = "" }) {
   return <i className={`bi bi-robot ${className}`} aria-hidden="true" />;
@@ -115,15 +116,16 @@ function renderMessageContent(message) {
 }
 
 export default function AiAssistant() {
+  const siteSettings = useSiteSettings();
   const [isOpen, setIsOpen] = useState(false);
-  const [messages, setMessages] = useState([
-    {
-      role: "model",
-      content: "Halo! Saya adalah asisten virtual ARYANOKOS. Ada yang bisa saya bantu?"
-    }
-  ]);
+  const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const greetingMessage = {
+    role: "model",
+    content: siteSettings.aiAssistantGreeting || "Halo! Saya adalah asisten virtual ARYANOKOS. Ada yang bisa saya bantu?"
+  };
+  const visibleMessages = messages.length ? messages : [greetingMessage];
 
   const handleSend = async (e) => {
     e?.preventDefault();
@@ -132,7 +134,7 @@ export default function AiAssistant() {
     const userMsg = input.trim();
     setInput("");
 
-    const newMessages = [...messages, { role: "user", content: userMsg }];
+    const newMessages = [...visibleMessages, { role: "user", content: userMsg }];
     setMessages(newMessages);
     setIsLoading(true);
 
@@ -171,8 +173,8 @@ export default function AiAssistant() {
                 <RobotIcon className="kv-ai-icon" />
               </span>
               <div className="kv-ai-header-copy">
-                <strong>Nokos AI Assistant</strong>
-                <span>Online dan siap bantu</span>
+                <strong>{siteSettings.siteName || "Nokos"} AI Assistant</strong>
+                <span>Gemini siap bantu</span>
               </div>
             </div>
             <button
@@ -186,7 +188,7 @@ export default function AiAssistant() {
           </div>
 
           <div className="kv-ai-messages">
-            {messages.map((msg, idx) => (
+            {visibleMessages.map((msg, idx) => (
               <div key={idx} className={`kv-ai-msg kv-ai-msg-${msg.role}`}>
                 {renderMessageContent(msg)}
               </div>

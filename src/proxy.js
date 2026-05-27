@@ -1,12 +1,19 @@
 import { NextResponse } from "next/server";
 import { CSRF_COOKIE_NAME, CSRF_HEADER_NAME, isCsrfExemptPath, isMutationMethod } from "@/lib/csrf-config";
+import { isStatusPagePath } from "@/lib/status-pages";
+import {
+  TURNSTILE_COOKIE_NAME,
+  TURNSTILE_VERIFY_PATH,
+  isTurnstileEnabled,
+  normalizeTurnstileNextPath,
+  verifyTurnstileAccessCookie
+} from "@/lib/turnstile";
 
 const SUPPORTED_LOCALES = new Set(["id", "en", "ar", "ru"]);
 const DEFAULT_LOCALE = "id";
 const LANGUAGE_COOKIE_NAME = "aryashop_ui_language";
 const PUBLIC_FILE = /\.[^/]+$/;
-const STATUS_PAGE_REGEX = /^\/(400|401|403|405|429|500|503)$/;
-const MAINTENANCE_CACHE_TTL_MS = 0;
+const MAINTENANCE_CACHE_TTL_MS = 5_000;
 const MAINTENANCE_FAILURE_TTL_MS = 1_000;
 const SERVER_ACTION_HEADER = "next-action";
 const SESSION_COOKIE_NAME = "virtual_number_session";
@@ -57,6 +64,12 @@ function shouldBypass(pathname) {
   return PUBLIC_FILE.test(pathname);
 }
 
+function isSearchEngineBot(userAgent) {
+  if (!userAgent) return false;
+  const botPattern = /googlebot|bingbot|yandexbot|duckduckbot|slurp|baiduspider|sogou|exabot|facebookexternalhit|ia_archiver|chrome-lighthouse|applebot|twitterbot/i;
+  return botPattern.test(userAgent);
+}
+
 function resolveLocalizedPath(pathname) {
   const firstSegment = String(pathname.split("/")[1] || "").toLowerCase();
   if (!SUPPORTED_LOCALES.has(firstSegment)) {
@@ -85,6 +98,10 @@ function canBypassMaintenance(normalizedPath) {
     return false;
   }
 
+  if (normalizedPath === TURNSTILE_VERIFY_PATH) {
+    return true;
+  }
+
   if (normalizedPath === "/login") {
     return true;
   }
@@ -93,44 +110,56 @@ function canBypassMaintenance(normalizedPath) {
     return true;
   }
 
-  return STATUS_PAGE_REGEX.test(normalizedPath);
+  return isStatusPagePath(normalizedPath);
 }
 
 async function resolveMaintenanceMode(request) {
   const now = Date.now();
-  if (MAINTENANCE_CACHE_TTL_MS > 0 && now < maintenanceCache.expiresAt) {
+  if (now < maintenanceCache.expiresAt) {
     return maintenanceCache.enabled;
   }
 
   try {
     const endpoint = new URL("/api/site-settings", request.url);
     endpoint.searchParams.set("maintenanceCheck", "1");
+    endpoint.searchParams.set("_", String(now));
+
+    // Abort after 3 seconds to avoid blocking the request for too long
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 3000);
 
     const response = await fetch(endpoint, {
       cache: "no-store",
+      signal: controller.signal,
       headers: {
         accept: "application/json"
       }
     });
+
+    clearTimeout(timeoutId);
 
     if (response.ok) {
       const data = await response.json();
       const enabled = Boolean(data?.siteSettings?.maintenanceEnabled);
       maintenanceCache = {
         enabled,
-        expiresAt: MAINTENANCE_CACHE_TTL_MS > 0 ? now + MAINTENANCE_CACHE_TTL_MS : 0
+        expiresAt: now + MAINTENANCE_CACHE_TTL_MS
       };
       return enabled;
     }
-  } catch {
-    
+  } catch (error) {
+    // Silent catch, handle via failure cache below
   }
 
+  // If fetch fails, we assume maintenance is disabled to avoid accidental lockouts,
+  // but we cache this "failure state" for a short time (1s) to avoid spamming the API.
+  const prevEnabled = maintenanceCache.expiresAt > 0 ? maintenanceCache.enabled : false;
+  
   maintenanceCache = {
-    ...maintenanceCache,
+    enabled: prevEnabled,
     expiresAt: now + MAINTENANCE_FAILURE_TTL_MS
   };
-  return maintenanceCache.enabled;
+  return prevEnabled;
 }
 
 function setLanguageCookie(response, language) {
@@ -330,12 +359,69 @@ function validateApiMutationCsrf(request) {
   return null;
 }
 
+function buildTurnstileNextPath(request) {
+  const nextUrl = request.nextUrl.clone();
+  nextUrl.searchParams.delete("_rsc");
+  nextUrl.searchParams.delete("_lr");
+  nextUrl.searchParams.delete("_https");
+  return normalizeTurnstileNextPath(`${nextUrl.pathname}${nextUrl.search || ""}`);
+}
+
+async function validateTurnstileAccess(request, normalizedPath) {
+  if (!isTurnstileEnabled()) {
+    return null;
+  }
+
+  if (normalizedPath === TURNSTILE_VERIFY_PATH || isStatusPagePath(normalizedPath)) {
+    return null;
+  }
+
+  const userAgent = request.headers.get("user-agent") || "";
+  if (isSearchEngineBot(userAgent) || isLocalHostname(request.nextUrl.hostname)) {
+    return null;
+  }
+
+  const cookieValue = String(request.cookies.get(TURNSTILE_COOKIE_NAME)?.value || "").trim();
+  let validation;
+
+  try {
+    validation = await verifyTurnstileAccessCookie({
+      cookieValue,
+      userAgent: request.headers.get("user-agent") || ""
+    });
+  } catch {
+    validation = {
+      ok: false
+    };
+  }
+
+  if (validation.ok) {
+    return null;
+  }
+
+  // SECURITY: Use a standard redirect (307) to the verification page.
+  // Next.js App Router often fails to render Server Components properly during middleware rewrites
+  // if headers or cookies are modified, resulting in blank pages. Redirects are 100% reliable.
+  const redirectUrl = request.nextUrl.clone();
+  const nextPath = buildTurnstileNextPath(request);
+  redirectUrl.pathname = TURNSTILE_VERIFY_PATH;
+  redirectUrl.search = "";
+  redirectUrl.searchParams.set("next", nextPath);
+
+  const redirectResponse = NextResponse.redirect(redirectUrl, 307);
+  redirectResponse.headers.set("Cache-Control", "no-store, no-cache, must-revalidate");
+  redirectResponse.headers.set("Pragma", "no-cache");
+  redirectResponse.headers.set("Expires", "0");
+  return redirectResponse;
+}
+
 export async function proxy(request) {
   const { pathname, searchParams } = request.nextUrl;
   const nextActionId = String(request.headers.get(SERVER_ACTION_HEADER) || "").trim();
 
-  // 1. Loop recovery check (MOST IMPORTANT for preventing ERR_TOO_MANY_REDIRECTS)
-  if (searchParams.has("_lr") || searchParams.has("_https")) {
+  // 1. Loop recovery check — ONLY prevents locale redirect loops, not Turnstile.
+  // _https is used for HTTPS redirect loop prevention only.
+  if (searchParams.has("_https")) {
     return NextResponse.next();
   }
 
@@ -391,21 +477,42 @@ export async function proxy(request) {
     return response;
   }
 
-  // 7. Locale logic
-  // Case A: Path already has locale -> rewrite directly and align cookie to that locale.
-  // This avoids redirect ping-pong between locale path and cookie preference.
+  // 7. Security verification page — hard bypass, never gate this path.
+  // Supports both:
+  //   /security-verification
+  //   /{locale}/security-verification
+  if (normalizedPath === TURNSTILE_VERIFY_PATH) {
+    const response = NextResponse.next();
+    const language = localeFromPath || preferredLocale;
+    setLanguageCookie(response, language);
+    markNoStore(response);
+    return response;
+  }
+
+  // 8. Cloudflare Turnstile gate — redirect ke halaman verifikasi jika belum terverifikasi
+  // Runs BEFORE locale logic so bots/unverified users always hit the gate regardless of locale.
+  const turnstileResponse = await validateTurnstileAccess(request, normalizedPath);
+  if (turnstileResponse) {
+    return turnstileResponse;
+  }
+
+  // 9. Locale logic
+  // Case A: Path already has locale → rewrite directly, align cookie, mark _lr to prevent loop.
   if (localeFromPath) {
+    // _lr means we are in a locale rewrite, skip locale redirect to prevent loop.
+    const isLocaleRewrite = searchParams.has("_lr");
     const rewriteUrl = request.nextUrl.clone();
     rewriteUrl.pathname = normalizedPath;
-    rewriteUrl.searchParams.set("_lr", "1");
-
+    if (!isLocaleRewrite) {
+      rewriteUrl.searchParams.set("_lr", "1");
+    }
     const response = NextResponse.rewrite(rewriteUrl);
     setLanguageCookie(response, localeFromPath);
     return response;
   }
 
   // Case B: Status pages bypass
-  if (STATUS_PAGE_REGEX.test(normalizedPath)) {
+  if (isStatusPagePath(normalizedPath)) {
     const response = NextResponse.next();
     if (normalizedPath === "/503") {
       markNoStore(response);

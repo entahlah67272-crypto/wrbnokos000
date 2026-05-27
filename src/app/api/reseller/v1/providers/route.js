@@ -2,10 +2,11 @@ import { NextResponse } from "next/server";
 import { getOtpCepatOperators } from "@/lib/otpcepat";
 import { getJasaOtpProviders } from "@/lib/jasaotp";
 import { getOceanMainProviders } from "@/lib/oceansim-main";
-import { getRuangOtpIndoProviders } from "@/lib/ruangotp-indo";
+import { getRuangOtpOperators } from "@/lib/ruangotp";
 import { getRumahOtpProviders } from "@/lib/rumahotp";
 import { getJasaOtpV1Operators } from "@/lib/jasaotp-v1";
 import { getNoktelProviders } from "@/lib/noktel";
+import { getOtpinstanOperators } from "@/lib/otpinstan";
 import { getMaintenanceResponse } from "@/lib/maintenance";
 import { resolveNokosServer } from "@/lib/nokos-server";
 import { requireResellerApiAuth } from "@/lib/reseller-api";
@@ -47,6 +48,7 @@ export async function GET(request) {
   const country = String(searchParams.get("country") || "").trim();
   const providerId = String(searchParams.get("providerId") || "").trim();
   const countryId = String(searchParams.get("countryId") || "").trim();
+  const service = String(searchParams.get("service") || "").trim();
   const requestedServerId = String(searchParams.get("serverId") || "").trim();
   const server = resolveNokosServer(requestedServerId, auth.siteSettings);
 
@@ -71,12 +73,16 @@ export async function GET(request) {
       }
 
       providers = await getRumahOtpProviders(country, providerId);
-    } else if (server.key === "ruangotpindo") {
+    } else if (server.key === "ruangotp") {
       if (!countryId) {
         return NextResponse.json({ message: "Negara wajib diisi." }, { status: 400 });
       }
 
-      providers = await getRuangOtpIndoProviders(countryId);
+      if (!providerId) {
+        return NextResponse.json({ message: "Provider id wajib diisi." }, { status: 400 });
+      }
+
+      providers = await getRuangOtpOperators(countryId, providerId);
     } else if (server.key === "jasaotp") {
       if (!countryId) {
         return NextResponse.json({ message: "Negara wajib diisi." }, { status: 400 });
@@ -121,6 +127,14 @@ export async function GET(request) {
         return NextResponse.json({ message: "Negara wajib diisi." }, { status: 400 });
       }
       providers = await getNoktelProviders(countryId);
+    } else if (server.key === "otpinstan") {
+      if (!countryId) {
+        return NextResponse.json({ message: "Negara wajib diisi." }, { status: 400 });
+      }
+      if (!service) {
+        return NextResponse.json({ message: "Layanan wajib diisi." }, { status: 400 });
+      }
+      providers = await getOtpinstanOperators(countryId, service);
     } else {
       return NextResponse.json({ message: "Server ini belum didukung." }, { status: 400 });
     }

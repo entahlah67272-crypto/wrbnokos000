@@ -113,13 +113,25 @@ export async function GET() {
 
   const db = await readDb();
   
-  // Sanitize sensitive user data before export
+  // SECURITY: Strip ALL sensitive data before export.
+  // Exported backups must never contain data that could allow account takeover.
   const sanitizedDb = {
     ...db,
+    // Strip password hashes from all users
     users: (db.users || []).map(user => {
       const { passwordHash, passwordSalt, ...safeUser } = user;
       return safeUser;
-    })
+    }),
+    // Strip live session tokens — these would allow impersonation if leaked
+    sessions: [],
+    // Strip all one-time tokens — these would allow account takeover if leaked
+    passwordResetTokens: [],
+    accountVerificationTokens: [],
+    otpSessions: [],
+    webauthnPendingChallenges: [],
+    // Strip Telegram session data — sensitive auth state
+    telegramOtpSessions: [],
+    telegramLoginSessions: [],
   };
 
   const dbJsonBuffer = Buffer.from(`${JSON.stringify(sanitizedDb, null, 2)}\n`, "utf8");

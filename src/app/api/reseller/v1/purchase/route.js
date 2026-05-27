@@ -217,6 +217,16 @@ export async function POST(request) {
     });
   }
 
+  // Setup auto-cancel timer for ruangotp orders
+  if (context?.setupAutoCancel && typeof context.setupAutoCancel === "function") {
+    try {
+      context.setupAutoCancel(orderId);
+    } catch (error) {
+      console.error(`[PURCHASE] Failed to setup auto-cancel timer for order ${orderId}:`, error.message);
+      // Don't fail the response if timer setup fails
+    }
+  }
+
   return NextResponse.json(
     {
       message: "Order nomor berhasil dibuat.",

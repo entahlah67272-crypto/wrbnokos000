@@ -3,7 +3,7 @@ import path from "path";
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { readDb, updateDb } from "@/lib/db";
-import { getSiteSettingsFromDb, normalizeSiteSettings } from "@/lib/site-settings";
+import { getSiteSettingsFromDb, normalizeSiteSettings, clearSiteSettingsCache } from "@/lib/site-settings";
 import { resolvePublicUploadsPath } from "@/lib/runtime-paths";
 
 const UPLOAD_DIR = resolvePublicUploadsPath("branding");
@@ -96,36 +96,45 @@ export async function POST(request) {
     return forbiddenResponse();
   }
 
-  let formData;
-  try {
-    formData = await request.formData();
-  } catch {
-    return jsonNoStore({ message: "Form pengaturan website tidak valid." }, { status: 400 });
+  let updateData = {};
+  const contentType = request.headers.get("content-type") || "";
+  let formDataInstance = null;
+  
+  if (contentType.includes("application/json")) {
+    try {
+      updateData = await request.json();
+    } catch {
+      return jsonNoStore({ message: "Data JSON tidak valid." }, { status: 400 });
+    }
+  } else {
+    try {
+      formDataInstance = await request.formData();
+      // Convert formData to object for easier handling
+      for (const [key, value] of formDataInstance.entries()) {
+        updateData[key] = value;
+      }
+    } catch {
+      return jsonNoStore({ message: "Form pengaturan website tidak valid." }, { status: 400 });
+    }
   }
 
   const currentDb = await readDb();
   const currentSettings = getSiteSettingsFromDb(currentDb);
-  const rawServerStatus = String(formData.get("nokosServerStatus") || "").trim();
-  let parsedServerStatus = currentSettings.nokosServerStatus || {};
-  if (rawServerStatus) {
+  
+  // Handle complex fields that might be strings in FormData but objects in JSON
+  let parsedServerStatus = updateData.nokosServerStatus || currentSettings.nokosServerStatus || {};
+  if (typeof parsedServerStatus === "string") {
     try {
-      const nextValue = JSON.parse(rawServerStatus);
-      if (nextValue && typeof nextValue === "object" && !Array.isArray(nextValue)) {
-        parsedServerStatus = nextValue;
-      }
+      parsedServerStatus = JSON.parse(parsedServerStatus);
     } catch {
       return jsonNoStore({ message: "Konfigurasi status server tidak valid." }, { status: 400 });
     }
   }
 
-  const rawPaymentFees = String(formData.get("paymentFees") || "").trim();
-  let parsedPaymentFees = currentSettings.paymentFees || {};
-  if (rawPaymentFees) {
+  let parsedPaymentFees = updateData.paymentFees || currentSettings.paymentFees || {};
+  if (typeof parsedPaymentFees === "string") {
     try {
-      const nextValue = JSON.parse(rawPaymentFees);
-      if (nextValue && typeof nextValue === "object" && !Array.isArray(nextValue)) {
-        parsedPaymentFees = nextValue;
-      }
+      parsedPaymentFees = JSON.parse(parsedPaymentFees);
     } catch {
       return jsonNoStore({ message: "Konfigurasi biaya admin tidak valid." }, { status: 400 });
     }
@@ -135,49 +144,30 @@ export async function POST(request) {
   let logoUrl = currentSettings.logoUrl;
   let ogImageUrl = currentSettings.ogImageUrl;
 
-  try {
-    const uploadedFavicon = await saveAsset(formData.get("favicon"), "site-favicon");
-    if (uploadedFavicon) {
-      faviconUrl = uploadedFavicon;
-    }
+  // Assets are usually only in FormData
+  if (formDataInstance) {
+    try {
+      const uploadedFavicon = await saveAsset(formDataInstance.get("favicon"), "site-favicon");
+      if (uploadedFavicon) faviconUrl = uploadedFavicon;
 
-    const uploadedLogo = await saveAsset(formData.get("logo"), "site-logo");
-    if (uploadedLogo) {
-      logoUrl = uploadedLogo;
-    }
+      const uploadedLogo = await saveAsset(formDataInstance.get("logo"), "site-logo");
+      if (uploadedLogo) logoUrl = uploadedLogo;
 
-    const uploadedOgImage = await saveAsset(formData.get("ogImage"), "site-og");
-    if (uploadedOgImage) {
-      ogImageUrl = uploadedOgImage;
+      const uploadedOgImage = await saveAsset(formDataInstance.get("ogImage"), "site-og");
+      if (uploadedOgImage) ogImageUrl = uploadedOgImage;
+    } catch (error) {
+      return jsonNoStore({ message: error?.message || "Gagal mengunggah aset website." }, { status: 400 });
     }
-  } catch (error) {
-    return jsonNoStore({ message: error?.message || "Gagal mengunggah aset website." }, { status: 400 });
   }
 
   const nextSettings = normalizeSiteSettings({
-    language: formData.get("language"),
-    siteName: formData.get("siteName"),
-    defaultTitle: formData.get("defaultTitle"),
-    titleSuffix: formData.get("titleSuffix"),
-    metaDescription: formData.get("metaDescription"),
-    metaKeywords: formData.get("metaKeywords"),
-    metaAuthor: formData.get("metaAuthor"),
-    themeColor: formData.get("themeColor"),
-    themeRadius: formData.get("themeRadius"),
-    themeShadow: formData.get("themeShadow"),
-    telegramUsername: formData.get("telegramUsername"),
-    robots: formData.get("robots"),
-    ogTitle: formData.get("ogTitle"),
-    ogDescription: formData.get("ogDescription"),
-    maintenanceEnabled: formData.get("maintenanceEnabled"),
-    maintenanceMessage: formData.get("maintenanceMessage"),
-    referralBonusAmount: formData.get("referralBonusAmount"),
+    ...currentSettings,
+    ...updateData,
     nokosServerStatus: parsedServerStatus,
     paymentFees: parsedPaymentFees,
     faviconUrl,
     logoUrl,
     ogImageUrl,
-    telegramNotificationTargets: formData.get("telegramNotificationTargets") || currentSettings.telegramNotificationTargets,
     updatedAt: new Date().toISOString()
   });
 
@@ -187,6 +177,9 @@ export async function POST(request) {
       siteSettings: getSiteSettingsFromDb(db)
     };
   });
+
+  // Clear cache after update so GET requests see the new data immediately
+  clearSiteSettingsCache();
 
   return jsonNoStore({
     message: "Pengaturan website berhasil disimpan.",

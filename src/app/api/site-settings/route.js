@@ -6,38 +6,9 @@ import { getSiteSettingsFromDb, normalizeLanguage } from "@/lib/site-settings";
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-const SITE_SETTINGS_CACHE_TTL_MS = 15_000;
-let siteSettingsCache = {
-  value: null,
-  expiresAt: 0
-};
-
-function cloneValue(value) {
-  if (typeof structuredClone === "function") {
-    return structuredClone(value);
-  }
-
-  return JSON.parse(JSON.stringify(value));
-}
-
 async function getCachedSiteSettings() {
-  const now = Date.now();
-  if (siteSettingsCache.value && siteSettingsCache.expiresAt > now) {
-    return cloneValue(siteSettingsCache.value);
-  }
-
-  return getFreshSiteSettings(now);
-}
-
-async function getFreshSiteSettings(now = Date.now()) {
   const db = await readDb();
-  const siteSettings = getSiteSettingsFromDb(db);
-  siteSettingsCache = {
-    value: cloneValue(siteSettings),
-    expiresAt: now + SITE_SETTINGS_CACHE_TTL_MS
-  };
-
-  return cloneValue(siteSettings);
+  return getSiteSettingsFromDb(db, { useCache: true });
 }
 
 export async function GET(request) {
@@ -48,7 +19,7 @@ export async function GET(request) {
     
     const now = Date.now();
     const db = await readDb();
-    const siteSettings = getSiteSettingsFromDb(db);
+    const siteSettings = getSiteSettingsFromDb(db, { useCache: maintenanceCheck });
     const userLanguage = auth.user?.language ? normalizeLanguage(auth.user.language) : "";
 
     if (userLanguage) {

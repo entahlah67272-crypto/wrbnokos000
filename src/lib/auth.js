@@ -13,7 +13,15 @@ import {
 } from "@/lib/remembered-login";
 
 export const SESSION_COOKIE_NAME = "virtual_number_session";
-const SESSION_DURATION_MINUTES = 10080; // 7 days in minutes
+const SESSION_DURATION_MINUTES_DEFAULT = 600; // 10 hours fallback
+
+function getSessionDurationMinutes() {
+  const configured = Number.parseInt((process.env.SESSION_DURATION_MINUTES || "").trim(), 10);
+  if (Number.isFinite(configured) && configured > 0) {
+    return configured;
+  }
+  return SESSION_DURATION_MINUTES_DEFAULT;
+}
 const SESSION_COOKIE_VERSION = "v1";
 const SESSION_COOKIE_LEGACY_REGEX = /^[a-f0-9]{96}$/i;
 const SESSION_COOKIE_FALLBACK_SECRET = "replace-this-with-session-cookie-secret";
@@ -50,12 +58,26 @@ function fromBase64Url(value) {
 }
 
 function getSessionCookieSecret() {
-  return (
+  const secret =
     process.env.SESSION_COOKIE_SECRET?.trim() ||
     process.env.AUTH_SECRET?.trim() ||
-    process.env.NEXTAUTH_SECRET?.trim() ||
-    SESSION_COOKIE_FALLBACK_SECRET
-  );
+    process.env.NEXTAUTH_SECRET?.trim();
+
+  if (secret) {
+    return secret;
+  }
+
+  // SECURITY: Refuse to run in production without a real secret.
+  // Using a known fallback string allows an attacker with source code access to forge sessions.
+  if (process.env.NODE_ENV === "production") {
+    throw new Error(
+      "[Auth] FATAL: SESSION_COOKIE_SECRET (atau AUTH_SECRET/NEXTAUTH_SECRET) wajib diatur di environment production. " +
+      "Tanpa secret ini, session token tidak aman."
+    );
+  }
+
+  // Development-only fallback — insecure but functional for local testing.
+  return SESSION_COOKIE_FALLBACK_SECRET;
 }
 
 function getSessionCookieKey() {
@@ -226,7 +248,9 @@ export function setRememberedLoginCookie(response, payload) {
   }
 
   response.cookies.set(REMEMBERED_LOGIN_COOKIE_NAME, cookieValue, {
-    httpOnly: false,
+    // SECURITY: httpOnly: true prevents XSS-based cookie theft.
+    // The remembered-login data (provider/identifier) is read server-side only.
+    httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",
     maxAge: REMEMBERED_LOGIN_COOKIE_MAX_AGE_SECONDS,
@@ -399,6 +423,7 @@ export function sanitizeUser(user) {
       transports: c.transports
     })),
     emailVerified: user.role === "admin" ? true : Boolean(user.emailVerified),
+    whatsapp: user.whatsapp ? String(user.whatsapp) : "",
     createdAt: user.createdAt,
     suspendedAt: status === "suspended" ? user.suspendedAt || null : null
   };
@@ -407,7 +432,7 @@ export function sanitizeUser(user) {
 export async function createSession(userId, metadata = {}) {
   const token = generateToken();
   const expiresAt = new Date();
-  expiresAt.setMinutes(expiresAt.getMinutes() + SESSION_DURATION_MINUTES);
+  expiresAt.setMinutes(expiresAt.getMinutes() + getSessionDurationMinutes());
   const provider = normalizeAuthProvider(metadata.provider) || "credentials";
 
   await updateDb((db) => {
@@ -459,7 +484,7 @@ export async function updateSessionExpiration(token) {
   if (!token) return null;
 
   const newExpiresAt = new Date();
-  newExpiresAt.setMinutes(newExpiresAt.getMinutes() + SESSION_DURATION_MINUTES);
+  newExpiresAt.setMinutes(newExpiresAt.getMinutes() + getSessionDurationMinutes());
 
   await updateDb((db) => {
     if (!Array.isArray(db.sessions)) return;

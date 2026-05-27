@@ -12,7 +12,12 @@ function pickFirstHeaderValue(value) {
 }
 
 function normalizeHost(value) {
-  const raw = pickFirstHeaderValue(value)
+  const headerValue = pickFirstHeaderValue(value);
+  if (typeof headerValue !== "string") {
+    return "";
+  }
+
+  const raw = headerValue
     .replace(/^https?:\/\//i, "")
     .split("/")[0]
     .trim();
@@ -95,16 +100,36 @@ export async function GET(request) {
       },
     });
 
+    // SimpleWebAuthn v9+: challenge and ids are already base64url strings
+    const challengeStr = typeof options.challenge === "string"
+      ? options.challenge
+      : Buffer.from(options.challenge).toString("base64url");
+
+    const optionsJSON = {
+      ...options,
+      challenge: challengeStr,
+      user: {
+        ...options.user,
+        id: typeof options.user.id === "string"
+          ? options.user.id
+          : Buffer.from(options.user.id).toString("base64url")
+      },
+      excludeCredentials: (options.excludeCredentials || []).map(cred => ({
+        ...cred,
+        id: typeof cred.id === "string" ? cred.id : Buffer.from(cred.id).toString("base64url")
+      }))
+    };
+
     // Store challenge to verify later
     await updateDb((db) => {
       const dbUser = db.users.find((u) => u.id === userRecord.id);
       if (dbUser) {
-        dbUser.currentWebAuthnChallenge = options.challenge;
+        dbUser.currentWebAuthnChallenge = challengeStr;
       }
     });
 
     return NextResponse.json({
-      ...options,
+      ...optionsJSON,
       alreadyEnabled,
       credentialCount: existingCredentials.length
     });

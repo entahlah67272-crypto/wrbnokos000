@@ -1685,9 +1685,61 @@ function bindBotHandlers(bot) {
   });
 
   bot.on("polling_error", (error) => {
-    console.error("[TelegramBot] Polling error.", {
-      error: error?.message || String(error)
-    });
+    const errorData = {
+      message: error?.message || String(error),
+      code: error?.code || error?.error?.code || "UNKNOWN"
+    };
+
+    // Unpack AggregateError if available (Node 18+)
+    if (error?.error instanceof AggregateError) {
+      errorData.aggregateErrors = error.error.errors.map(e => ({
+        message: e?.message || String(e),
+        code: e?.code || "UNKNOWN"
+      }));
+    } else if (error instanceof AggregateError) {
+      errorData.aggregateErrors = error.errors.map(e => ({
+        message: e?.message || String(e),
+        code: e?.code || "UNKNOWN"
+      }));
+    }
+
+    console.error("[TelegramBot] Polling error.", errorData);
+
+    // Auto-restart on transient network errors (ETIMEDOUT, EAI_AGAIN, ENOTFOUND, ECONNRESET)
+    const isFatal = errorData.code === "EFATAL";
+    const isNetworkError = /ETIMEDOUT|EAI_AGAIN|ENOTFOUND|ECONNRESET|ECONNREFUSED/i.test(errorData.message);
+
+    if (isFatal && isNetworkError) {
+      const state = getBotState();
+      if (!state._restartScheduled) {
+        state._restartScheduled = true;
+        state._restartAttempt = (state._restartAttempt || 0) + 1;
+        // Exponential backoff: 5s, 10s, 20s, 40s, max 60s
+        const delayMs = Math.min(5_000 * Math.pow(2, state._restartAttempt - 1), 60_000);
+        console.warn(`[TelegramBot] Network error detected — scheduling polling restart in ${delayMs / 1000}s (attempt #${state._restartAttempt})...`);
+
+        setTimeout(async () => {
+          state._restartScheduled = false;
+          try {
+            await state.bot.stopPolling();
+          } catch {
+            // ignore stop errors
+          }
+          state.pollingStarted = false;
+          state.startPromise = null;
+          try {
+            await state.bot.startPolling({ restart: true });
+            state.pollingStarted = true;
+            state._restartAttempt = 0; // reset on success
+            console.log("[TelegramBot] Polling restarted successfully after network error.");
+          } catch (restartErr) {
+            console.error("[TelegramBot] Failed to restart polling.", {
+              error: restartErr?.message || String(restartErr)
+            });
+          }
+        }, delayMs);
+      }
+    }
   });
 
   bot.on("webhook_error", (error) => {
@@ -1711,7 +1763,12 @@ export function ensureTelegramBotStarted(options = {}) {
   const state = getBotState();
   if (!state.bot) {
     state.bot = new TelegramBot(TELEGRAM_BOT_TOKEN, {
-      polling: false
+      polling: false,
+      request: {
+        agentOptions: {
+          family: 4
+        }
+      }
     });
     console.log("[TelegramBot] Bot client created.", {
       context,
@@ -1727,6 +1784,17 @@ export function ensureTelegramBotStarted(options = {}) {
 
   if (!state.startPromise) {
     console.log("[TelegramBot] Starting polling.", { context });
+    
+    // Handlers are bound in bindBotHandlers, which includes polling_error
+    // No need to add duplicate listeners here.
+    if (!state.handlersBound) {
+      state.bot.on("error", (error) => {
+        console.error("[TelegramBot] Fatal bot error.", {
+          message: error?.message || String(error)
+        });
+      });
+    }
+
     state.startPromise = state.bot
       .startPolling({
         restart: true

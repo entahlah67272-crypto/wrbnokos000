@@ -286,14 +286,24 @@ export async function POST(request) {
           user: sanitizeUser(user)
         });
       } else {
-        console.warn("[LOGIN] Failed to send OTP to Telegram, falling back to direct login.", otpSendResult?.message);
-        // Fallback: if OTP fails to send, we might allow login or block. 
-        // Given the user asked for "automatic", we should probably block or log it.
-        // For stability, let's proceed with session but log the failure.
+        // SECURITY: If OTP delivery fails, block login to preserve the 2FA guarantee.
+        // Silently proceeding would allow anyone to bypass 2FA by exploiting delivery failures.
+        console.error("[LOGIN] BLOCKED: OTP gagal dikirim ke user dengan 2FA aktif.", {
+          id: user.id,
+          email: user.email,
+          deliveryMethod,
+          reason: otpSendResult?.message
+        });
+        return authJson({
+          message: `Gagal mengirim kode OTP ke ${deliveryMethod === "telegram" ? "Telegram" : "email"} Anda. Pastikan akun ${deliveryMethod === "telegram" ? "Telegram" : "email"} aktif dan coba lagi.`
+        }, { status: 503 });
       }
     } catch (otpError) {
-      console.error("[LOGIN] OTP process failed:", otpError?.message);
-      // Fallback to direct login without OTP if OTP process fails
+      // SECURITY: On OTP process error, block login — do NOT fall through to session creation.
+      console.error("[LOGIN] BLOCKED: Error dalam proses OTP untuk user dengan 2FA aktif:", otpError?.message);
+      return authJson({
+        message: "Gagal memproses verifikasi dua langkah. Silakan coba login lagi dalam beberapa saat."
+      }, { status: 503 });
     }
   }
 

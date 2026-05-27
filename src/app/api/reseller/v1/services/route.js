@@ -2,10 +2,11 @@ import { NextResponse } from "next/server";
 import { getOtpCepatServices } from "@/lib/otpcepat";
 import { getJasaOtpServices } from "@/lib/jasaotp";
 import { getOceanMainServices } from "@/lib/oceansim-main";
-import { getRuangOtpIndoServices } from "@/lib/ruangotp-indo";
+import { getRuangOtpServices } from "@/lib/ruangotp";
 import { getRumahOtpServices } from "@/lib/rumahotp";
 import { getJasaOtpV1Services } from "@/lib/jasaotp-v1";
 import { getNoktelServices } from "@/lib/noktel";
+import { getOtpinstanServices } from "@/lib/otpinstan";
 import { getMaintenanceResponse } from "@/lib/maintenance";
 import { getNokosServerOptions, resolveNokosServer } from "@/lib/nokos-server";
 import { requireResellerApiAuth } from "@/lib/reseller-api";
@@ -49,8 +50,8 @@ export async function GET(request) {
     let services = [];
     if (server.key === "otpcepat") {
       services = countryId ? await getOtpCepatServices(countryId) : [];
-    } else if (server.key === "ruangotpindo") {
-      services = await getRuangOtpIndoServices();
+    } else if (server.key === "ruangotp") {
+      services = await getRuangOtpServices();
     } else if (server.key === "rumahotp") {
       services = await getRumahOtpServices();
     } else if (server.key === "jasaotp") {
@@ -61,6 +62,8 @@ export async function GET(request) {
       services = countryId ? await getJasaOtpV1Services(countryId) : [];
     } else if (server.key === "noktel") {
       services = await getNoktelServices();
+    } else if (server.key === "otpinstan") {
+      services = await getOtpinstanServices();
     } else {
       return NextResponse.json({ message: "Server ini belum didukung." }, { status: 400 });
     }

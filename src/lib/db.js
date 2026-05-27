@@ -1,5 +1,6 @@
 import { promises as fs } from "fs";
 import path from "path";
+import crypto from "crypto";
 import { generateId, hashPassword } from "@/lib/security";
 import { getDefaultSiteSettings, normalizeLanguage, normalizeSiteSettings } from "@/lib/site-settings";
 import { normalizeBlogCollection } from "@/lib/blogs";
@@ -169,7 +170,15 @@ async function seedDb(db, initialTouched = false) {
   if (!hasAdmin) {
     const defaultAdminName = process.env.DEFAULT_ADMIN_NAME?.trim() || "Admin";
     const defaultAdminEmail = process.env.DEFAULT_ADMIN_EMAIL?.trim().toLowerCase() || "admin@virtual.local";
-    const defaultAdminPassword = process.env.DEFAULT_ADMIN_PASSWORD || "admin123";
+    // SECURITY: Never fall back to a known weak password. If DEFAULT_ADMIN_PASSWORD is not set,
+    // generate a cryptographically random one and print it ONCE so the operator can record it.
+    let defaultAdminPassword = process.env.DEFAULT_ADMIN_PASSWORD?.trim();
+    if (!defaultAdminPassword) {
+      defaultAdminPassword = crypto.randomBytes(16).toString("hex");
+      console.warn(`[DB] ⚠️  DEFAULT_ADMIN_PASSWORD tidak diatur di .env!`);
+      console.warn(`[DB] 🔑  Password admin sementara (SIMPAN INI): ${defaultAdminPassword}`);
+      console.warn(`[DB] ⚠️  Segera ubah password admin setelah login pertama.`);
+    }
     const defaultAdminBalance = Math.max(0, Math.floor(Number(process.env.DEFAULT_ADMIN_BALANCE) || 500000));
     
     // Add timeout to password hashing

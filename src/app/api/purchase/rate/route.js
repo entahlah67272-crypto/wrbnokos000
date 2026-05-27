@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { updateDb } from "@/lib/db";
 import { sanitizePurchaseForUser } from "@/lib/purchase-status";
-import { sanitizeHtml } from "@/lib/sanitization";
+import { sanitizeHtml, censorProfanity } from "@/lib/sanitization";
 import {
   extractAdminOnlyTelegramIds,
   extractChannelTargets,
@@ -32,7 +32,8 @@ export async function POST(request) {
   }
 
   const numericRating = Math.min(5, Math.max(1, Math.floor(Number(rating) || 0)));
-  const safeComment = sanitizeHtml(String(comment || "").trim().slice(0, 500));
+  const sanitizedComment = sanitizeHtml(String(comment || "").trim().slice(0, 500));
+  const safeComment = censorProfanity(sanitizedComment);
 
   let result;
   try {

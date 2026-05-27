@@ -6,7 +6,6 @@ import { useRouter } from "next/navigation";
 import { startRegistration } from "@simplewebauthn/browser";
 import AppBottomNav from "@/components/AppBottomNav";
 import StatusPage from "@/components/StatusPage";
-import CountryFlag from "@/components/CountryFlag";
 import TelegramLoginButton from "@/components/TelegramLoginButton";
 import { SkeletonLoader, CardSkeleton, TableSkeleton } from "@/components/SkeletonLoader";
 import { SecurityTips } from "@/components/SecurityTips";
@@ -335,12 +334,16 @@ function getConnectedProvidersSummary(connectedAccounts) {
 function getOauthErrorMessage(errorCode) {
   const normalized = normalizeText(errorCode);
 
-  if (normalized === "google_conflict") {
-    return "Akun Google ini sudah terhubung ke user lain.";
+  if (normalized === "telegram_conflict") {
+    return "Akun Telegram ini sudah terhubung ke user lain.";
   }
 
   if (normalized === "google_email_conflict") {
     return "Email Google tersebut sudah dipakai oleh akun lain.";
+  }
+
+  if (normalized === "google_conflict") {
+    return "Akun Google ini sudah dipakai oleh akun lain.";
   }
 
   if (normalized === "google_link_session") {
@@ -389,46 +392,123 @@ function getOauthErrorMessage(errorCode) {
   return "Gagal menghubungkan akun platform. Silakan coba lagi.";
 }
 
-async function processImage(file, size = 512) {
+const AVATAR_OUTPUT_SIZE = 512;
+const AVATAR_MIN_ZOOM = 1;
+const AVATAR_MAX_ZOOM = 3;
+
+function createInitialAvatarCrop() {
+  return {
+    zoom: 1,
+    rotation: 0,
+    offsetX: 0,
+    offsetY: 0
+  };
+}
+
+function clampNumber(value, min, max) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) {
+    return min;
+  }
+
+  return Math.min(max, Math.max(min, number));
+}
+
+function normalizeRotation(value) {
+  const rotation = Number(value) || 0;
+  return ((rotation % 360) + 360) % 360;
+}
+
+function getAvatarScaleInfo(image, crop, size = AVATAR_OUTPUT_SIZE) {
+  const rotation = (normalizeRotation(crop.rotation) * Math.PI) / 180;
+  const cos = Math.cos(rotation);
+  const sin = Math.sin(rotation);
+  const rotatedWidth = Math.abs(image.width * cos) + Math.abs(image.height * sin);
+  const rotatedHeight = Math.abs(image.width * sin) + Math.abs(image.height * cos);
+  const baseScale = Math.max(size / rotatedWidth, size / rotatedHeight);
+  const zoom = clampNumber(crop.zoom, AVATAR_MIN_ZOOM, AVATAR_MAX_ZOOM);
+
+  return {
+    baseScale,
+    zoom,
+    scaledWidth: rotatedWidth * baseScale * zoom,
+    scaledHeight: rotatedHeight * baseScale * zoom
+  };
+}
+
+function clampAvatarCrop(crop, image, size = AVATAR_OUTPUT_SIZE) {
+  const nextCrop = {
+    zoom: clampNumber(crop?.zoom, AVATAR_MIN_ZOOM, AVATAR_MAX_ZOOM),
+    rotation: normalizeRotation(crop?.rotation),
+    offsetX: Number(crop?.offsetX) || 0,
+    offsetY: Number(crop?.offsetY) || 0
+  };
+
+  if (!image?.width || !image?.height) {
+    return nextCrop;
+  }
+
+  const scaleInfo = getAvatarScaleInfo(image, nextCrop, size);
+  const maxOffsetX = Math.max(0, (scaleInfo.scaledWidth - size) / 2);
+  const maxOffsetY = Math.max(0, (scaleInfo.scaledHeight - size) / 2);
+
+  return {
+    ...nextCrop,
+    offsetX: clampNumber(nextCrop.offsetX, -maxOffsetX, maxOffsetX),
+    offsetY: clampNumber(nextCrop.offsetY, -maxOffsetY, maxOffsetY)
+  };
+}
+
+function drawAvatarCanvas(canvas, image, crop, size = AVATAR_OUTPUT_SIZE) {
+  if (!canvas || !image?.width || !image?.height) {
+    return;
+  }
+
+  canvas.width = size;
+  canvas.height = size;
+
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    return;
+  }
+
+  const safeCrop = clampAvatarCrop(crop, image, size);
+  const rotation = (safeCrop.rotation * Math.PI) / 180;
+  const scaleInfo = getAvatarScaleInfo(image, safeCrop, size);
+  const drawWidth = image.width * scaleInfo.baseScale * scaleInfo.zoom;
+  const drawHeight = image.height * scaleInfo.baseScale * scaleInfo.zoom;
+
+  ctx.clearRect(0, 0, size, size);
+  ctx.fillStyle = "#f8fafc";
+  ctx.fillRect(0, 0, size, size);
+  ctx.save();
+  ctx.translate(size / 2 + safeCrop.offsetX, size / 2 + safeCrop.offsetY);
+  ctx.rotate(rotation);
+  ctx.drawImage(image, -drawWidth / 2, -drawHeight / 2, drawWidth, drawHeight);
+  ctx.restore();
+}
+
+function createAvatarBlob(image, crop, size = AVATAR_OUTPUT_SIZE) {
   return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const img = new Image();
-      img.onload = () => {
-        const canvas = document.createElement("canvas");
-        const ctx = canvas.getContext("2d");
-
-        let width = img.width;
-        let height = img.height;
-        let offsetX = 0;
-        let offsetY = 0;
-
-        if (width > height) {
-          offsetX = (width - height) / 2;
-          width = height;
-        } else if (height > width) {
-          offsetY = (height - width) / 2;
-          height = width;
-        }
-
-        canvas.width = size;
-        canvas.height = size;
-        ctx.drawImage(img, offsetX, offsetY, width, height, 0, 0, size, size);
-
-        canvas.toBlob((blob) => {
-          if (blob) {
-            resolve(blob);
-          } else {
-            reject(new Error("Gagal memproses gambar."));
-          }
-        }, "image/jpeg", 0.9);
-      };
-      img.onerror = () => reject(new Error("File gambar rusak."));
-      img.src = e.target.result;
-    };
-    reader.onerror = () => reject(new Error("Gagal membaca file."));
-    reader.readAsDataURL(file);
+    const canvas = document.createElement("canvas");
+    drawAvatarCanvas(canvas, image, crop, size);
+    canvas.toBlob((blob) => {
+      if (blob) {
+        resolve(blob);
+      } else {
+        reject(new Error("Gagal memproses gambar."));
+      }
+    }, "image/jpeg", 0.9);
   });
+}
+
+function formatFileSize(value) {
+  const size = Number(value) || 0;
+  if (size >= 1024 * 1024) {
+    return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  return `${Math.max(1, Math.round(size / 1024))} KB`;
 }
 
 export default function ProfilePage() {
@@ -447,6 +527,8 @@ export default function ProfilePage() {
   const [loggingOut, setLoggingOut] = useState(false);
   const [savingLanguage, setSavingLanguage] = useState(false);
   const [user, setUser] = useState(null);
+  const [whatsappInput, setWhatsappInput] = useState("");
+  const [linkingWhatsApp, setLinkingWhatsApp] = useState(false);
   const [loginHistory, setLoginHistory] = useState([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [selectedLanguage, setSelectedLanguage] = useState(siteSettings.language || "id");
@@ -456,7 +538,14 @@ export default function ProfilePage() {
   const [newEmail, setNewEmail] = useState("");
   const [changingEmail, setChangingEmail] = useState(false);
   const [showEmailForm, setShowEmailForm] = useState(false);
+  const [avatarEditor, setAvatarEditor] = useState(null);
+  const [avatarCrop, setAvatarCrop] = useState(createInitialAvatarCrop);
+  const [avatarEditorReady, setAvatarEditorReady] = useState(false);
+  const [avatarDrag, setAvatarDrag] = useState(null);
   const avatarInputRef = useRef(null);
+  const avatarCropCanvasRef = useRef(null);
+  const avatarPreviewCanvasRef = useRef(null);
+  const avatarSourceImageRef = useRef(null);
   const normalizedRole = String(user?.role || "").toLowerCase();
 
   const handleCopyToClipboard = useCallback(async (text, key) => {
@@ -490,6 +579,7 @@ export default function ProfilePage() {
       }
 
       setUser(data.user || null);
+      setWhatsappInput(data.user?.whatsapp || "");
       setSelectedLanguage(data.user?.language || siteSettings.language || "id");
     } catch {
       await showErrorAlert("Terjadi kesalahan", "Terjadi kesalahan saat memuat profil.");
@@ -553,10 +643,109 @@ export default function ProfilePage() {
     });
   }, [router]);
 
+  useEffect(() => {
+    return () => {
+      if (avatarEditor?.previewUrl) {
+        URL.revokeObjectURL(avatarEditor.previewUrl);
+      }
+    };
+  }, [avatarEditor?.previewUrl]);
+
+  useEffect(() => {
+    if (!avatarEditor) {
+      return;
+    }
+
+    const originalOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    return () => {
+      document.body.style.overflow = originalOverflow;
+    };
+  }, [avatarEditor]);
+
+  useEffect(() => {
+    if (!avatarEditor?.previewUrl) {
+      avatarSourceImageRef.current = null;
+      return;
+    }
+
+    let cancelled = false;
+    const image = new Image();
+    image.onload = () => {
+      if (cancelled) {
+        return;
+      }
+
+      avatarSourceImageRef.current = image;
+      setAvatarCrop(clampAvatarCrop(createInitialAvatarCrop(), image));
+      setAvatarEditorReady(true);
+    };
+    image.onerror = () => {
+      if (cancelled) {
+        return;
+      }
+
+      avatarSourceImageRef.current = null;
+      setAvatarEditorReady(false);
+      showErrorAlert("Gambar tidak bisa dibuka", "Pilih file gambar lain yang masih valid.").finally(() => {
+        setAvatarEditor(null);
+        setAvatarCrop(createInitialAvatarCrop());
+        setAvatarDrag(null);
+        if (avatarInputRef.current) {
+          avatarInputRef.current.value = "";
+        }
+      });
+    };
+    image.src = avatarEditor.previewUrl;
+
+    return () => {
+      cancelled = true;
+      if (avatarSourceImageRef.current === image) {
+        avatarSourceImageRef.current = null;
+      }
+    };
+  }, [avatarEditor?.previewUrl]);
+
+  useEffect(() => {
+    if (!avatarEditorReady) {
+      return;
+    }
+
+    const image = avatarSourceImageRef.current;
+    if (!image) {
+      return;
+    }
+
+    drawAvatarCanvas(avatarCropCanvasRef.current, image, avatarCrop);
+    drawAvatarCanvas(avatarPreviewCanvasRef.current, image, avatarCrop);
+  }, [avatarCrop, avatarEditorReady]);
+
   function resetAvatarInput() {
     if (avatarInputRef.current) {
       avatarInputRef.current.value = "";
     }
+  }
+
+  function updateAvatarCrop(updater) {
+    const image = avatarSourceImageRef.current;
+    setAvatarCrop((currentCrop) => {
+      const nextCrop = typeof updater === "function" ? updater(currentCrop) : updater;
+      return clampAvatarCrop(nextCrop, image);
+    });
+  }
+
+  function closeAvatarEditor(options = {}) {
+    if (uploadingAvatar && !options.force) {
+      return;
+    }
+
+    setAvatarEditor(null);
+    setAvatarCrop(createInitialAvatarCrop());
+    setAvatarEditorReady(false);
+    setAvatarDrag(null);
+    avatarSourceImageRef.current = null;
+    resetAvatarInput();
   }
 
   function openAvatarPicker() {
@@ -564,6 +753,73 @@ export default function ProfilePage() {
       return;
     }
     avatarInputRef.current?.click();
+  }
+
+  function resetAvatarCrop() {
+    updateAvatarCrop(createInitialAvatarCrop());
+  }
+
+  function rotateAvatarCrop(amount) {
+    updateAvatarCrop((currentCrop) => ({
+      ...currentCrop,
+      rotation: normalizeRotation(currentCrop.rotation + amount),
+      offsetX: 0,
+      offsetY: 0
+    }));
+  }
+
+  function zoomAvatarCrop(amount) {
+    updateAvatarCrop((currentCrop) => ({
+      ...currentCrop,
+      zoom: currentCrop.zoom + amount
+    }));
+  }
+
+  function handleAvatarPointerDown(event) {
+    if (!avatarEditorReady || uploadingAvatar) {
+      return;
+    }
+
+    event.preventDefault();
+    const rect = event.currentTarget.getBoundingClientRect();
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    setAvatarDrag({
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      originX: avatarCrop.offsetX,
+      originY: avatarCrop.offsetY,
+      scale: AVATAR_OUTPUT_SIZE / Math.max(1, rect.width)
+    });
+  }
+
+  function handleAvatarPointerMove(event) {
+    if (!avatarDrag || avatarDrag.pointerId !== event.pointerId) {
+      return;
+    }
+
+    event.preventDefault();
+    updateAvatarCrop((currentCrop) => ({
+      ...currentCrop,
+      offsetX: avatarDrag.originX + (event.clientX - avatarDrag.startX) * avatarDrag.scale,
+      offsetY: avatarDrag.originY + (event.clientY - avatarDrag.startY) * avatarDrag.scale
+    }));
+  }
+
+  function handleAvatarPointerUp(event) {
+    if (avatarDrag?.pointerId === event.pointerId) {
+      event.currentTarget.releasePointerCapture?.(event.pointerId);
+      setAvatarDrag(null);
+    }
+  }
+
+  function handleAvatarWheel(event) {
+    if (!avatarEditorReady || uploadingAvatar) {
+      return;
+    }
+
+    event.preventDefault();
+    zoomAvatarCrop(event.deltaY > 0 ? -0.06 : 0.06);
   }
 
   async function uploadProfileAvatar(file) {
@@ -661,29 +917,35 @@ export default function ProfilePage() {
       return;
     }
 
-    const confirm = await showConfirmAlert({
-      title: copy.profile_editPhoto || "Ganti Foto Profil?",
-      text: `Upload foto ${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB).`,
-      confirmButtonText: "Upload Foto",
-      cancelButtonText: "Batal"
+    const previewUrl = URL.createObjectURL(file);
+    setAvatarEditor({
+      file,
+      previewUrl,
+      fileName: file.name || "avatar",
+      fileSize: file.size
     });
+    setAvatarCrop(createInitialAvatarCrop());
+    setAvatarEditorReady(false);
+    resetAvatarInput();
+  }
 
-    if (!confirm?.isConfirmed) {
-      resetAvatarInput();
+  async function handleAvatarEditorUpload() {
+    const image = avatarSourceImageRef.current;
+    if (!avatarEditor || !image) {
+      await showErrorAlert("Gambar belum siap", "Tunggu preview foto selesai dimuat.");
       return;
     }
 
     try {
       setUploadingAvatar(true);
-      showUploadProgressAlert("Memproses Gambar...", "Menyesuaikan ukuran foto agar rapi...");
-      const processedBlob = await processImage(file);
+      const processedBlob = await createAvatarBlob(image, avatarCrop);
       const processedFile = new File([processedBlob], "avatar.jpg", { type: "image/jpeg" });
       await uploadProfileAvatar(processedFile);
+      closeAvatarEditor({ force: true });
     } catch (error) {
       await showErrorAlert("Gagal", error.message || "Gagal memproses foto.");
     } finally {
       setUploadingAvatar(false);
-      resetAvatarInput();
     }
   }
 
@@ -794,6 +1056,62 @@ export default function ProfilePage() {
       await showErrorAlert("Terjadi kesalahan", "Terjadi kesalahan saat menyimpan bahasa.");
     } finally {
       setSavingLanguage(false);
+    }
+  }
+
+  async function handleConnectWhatsApp() {
+    if (!whatsappInput.trim()) return;
+    setLinkingWhatsApp(true);
+    try {
+      const response = await fetch("/api/profile/preferences", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ whatsapp: whatsappInput })
+      });
+      const data = await response.json();
+      if (response.ok) {
+        setUser((prev) => (prev ? { ...prev, ...data.user } : data.user));
+        window.dispatchEvent(new Event("auth-changed"));
+        await showSuccessAlert("Berhasil ditautkan", "Nomor WhatsApp Anda berhasil ditautkan!");
+      } else {
+        await showErrorAlert("Gagal menautkan", data.message || "Gagal menautkan nomor WhatsApp.");
+      }
+    } catch {
+      await showErrorAlert("Gagal menautkan", "Terjadi kesalahan koneksi.");
+    } finally {
+      setLinkingWhatsApp(false);
+    }
+  }
+
+  async function handleDisconnectWhatsApp() {
+    const confirm = await showConfirmAlert({
+      title: "Putuskan tautan WhatsApp?",
+      text: "Anda tidak akan bisa menanyakan saldo dan pesanan lewat WhatsApp bot lagi.",
+      confirmButtonText: "Ya, Putuskan",
+      cancelButtonText: "Batal"
+    });
+    if (!confirm?.isConfirmed) return;
+
+    setLinkingWhatsApp(true);
+    try {
+      const response = await fetch("/api/profile/preferences", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ whatsapp: "" })
+      });
+      const data = await response.json();
+      if (response.ok) {
+        setUser((prev) => (prev ? { ...prev, ...data.user } : data.user));
+        setWhatsappInput("");
+        window.dispatchEvent(new Event("auth-changed"));
+        await showSuccessAlert("Tautan diputuskan", "Nomor WhatsApp Anda berhasil diputuskan.");
+      } else {
+        await showErrorAlert("Gagal memutuskan", data.message || "Gagal memutuskan tautan.");
+      }
+    } catch {
+      await showErrorAlert("Gagal memutuskan", "Terjadi kesalahan koneksi.");
+    } finally {
+      setLinkingWhatsApp(false);
     }
   }
 
@@ -1077,6 +1395,180 @@ export default function ProfilePage() {
         </div>
       </header>
 
+      {avatarEditor ? (
+        <div className="kv-avatar-editor-backdrop" role="dialog" aria-modal="true" aria-label="Crop foto profil">
+          <div className="kv-avatar-editor-modal">
+            <div className="kv-avatar-editor-head">
+              <div>
+                <div className="kv-avatar-editor-eyebrow">Foto Profil</div>
+                <h2>Crop Foto</h2>
+              </div>
+              <button
+                type="button"
+                className="kv-avatar-editor-icon-btn"
+                onClick={() => closeAvatarEditor()}
+                disabled={uploadingAvatar}
+                title="Tutup"
+                aria-label="Tutup editor foto"
+              >
+                <i className="bi bi-x-lg" />
+              </button>
+            </div>
+
+            <div className="kv-avatar-editor-body">
+              <div className="kv-avatar-crop-panel">
+                <div
+                  className={`kv-avatar-crop-stage ${avatarDrag ? "is-dragging" : ""}`}
+                  onPointerDown={handleAvatarPointerDown}
+                  onPointerMove={handleAvatarPointerMove}
+                  onPointerUp={handleAvatarPointerUp}
+                  onPointerCancel={handleAvatarPointerUp}
+                  onWheel={handleAvatarWheel}
+                >
+                  <canvas ref={avatarCropCanvasRef} aria-label="Area crop foto profil" />
+                  {!avatarEditorReady ? (
+                    <div className="kv-avatar-editor-loading">
+                      <span className="spinner-border spinner-border-sm" role="status" aria-hidden="true" />
+                      <span>Memuat gambar...</span>
+                    </div>
+                  ) : null}
+                  <div className="kv-avatar-crop-ring" />
+                  <div className="kv-avatar-crop-lines" />
+                </div>
+              </div>
+
+              <div className="kv-avatar-editor-side">
+                <div className="kv-avatar-preview-wrap">
+                  <canvas ref={avatarPreviewCanvasRef} className="kv-avatar-preview-canvas" aria-label="Preview foto profil" />
+                </div>
+                <div className="kv-avatar-file-meta">
+                  <strong>{avatarEditor.fileName}</strong>
+                  <span>{formatFileSize(avatarEditor.fileSize)}</span>
+                </div>
+
+                <div className="kv-avatar-control-group">
+                  <div className="kv-avatar-control-label">
+                    <span>Zoom</span>
+                    <strong>{Math.round(avatarCrop.zoom * 100)}%</strong>
+                  </div>
+                  <div className="kv-avatar-range-row">
+                    <button
+                      type="button"
+                      className="kv-avatar-editor-icon-btn"
+                      onClick={() => zoomAvatarCrop(-0.1)}
+                      disabled={!avatarEditorReady || uploadingAvatar}
+                      title="Zoom out"
+                      aria-label="Zoom out"
+                    >
+                      <i className="bi bi-dash-lg" />
+                    </button>
+                    <input
+                      type="range"
+                      min={AVATAR_MIN_ZOOM}
+                      max={AVATAR_MAX_ZOOM}
+                      step="0.01"
+                      value={avatarCrop.zoom}
+                      onChange={(event) => updateAvatarCrop((currentCrop) => ({
+                        ...currentCrop,
+                        zoom: Number(event.target.value)
+                      }))}
+                      disabled={!avatarEditorReady || uploadingAvatar}
+                      aria-label="Zoom foto"
+                    />
+                    <button
+                      type="button"
+                      className="kv-avatar-editor-icon-btn"
+                      onClick={() => zoomAvatarCrop(0.1)}
+                      disabled={!avatarEditorReady || uploadingAvatar}
+                      title="Zoom in"
+                      aria-label="Zoom in"
+                    >
+                      <i className="bi bi-plus-lg" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="kv-avatar-control-group">
+                  <div className="kv-avatar-control-label">
+                    <span>Rotasi</span>
+                    <strong>{avatarCrop.rotation} deg</strong>
+                  </div>
+                  <div className="kv-avatar-tool-row">
+                    <button
+                      type="button"
+                      className="btn btn-light border rounded-3"
+                      onClick={() => rotateAvatarCrop(-90)}
+                      disabled={!avatarEditorReady || uploadingAvatar}
+                    >
+                      <i className="bi bi-arrow-counterclockwise me-2" />
+                      Kiri
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-light border rounded-3"
+                      onClick={() => rotateAvatarCrop(90)}
+                      disabled={!avatarEditorReady || uploadingAvatar}
+                    >
+                      <i className="bi bi-arrow-clockwise me-2" />
+                      Kanan
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-outline-secondary rounded-3"
+                      onClick={resetAvatarCrop}
+                      disabled={!avatarEditorReady || uploadingAvatar}
+                    >
+                      <i className="bi bi-arrow-repeat me-2" />
+                      Reset
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="kv-avatar-editor-actions">
+              <button
+                type="button"
+                className="btn btn-light border rounded-3"
+                onClick={openAvatarPicker}
+                disabled={uploadingAvatar}
+              >
+                <i className="bi bi-image me-2" />
+                Ganti File
+              </button>
+              <div className="kv-avatar-editor-action-main">
+                <button
+                  type="button"
+                  className="btn btn-outline-secondary rounded-3"
+                  onClick={() => closeAvatarEditor()}
+                  disabled={uploadingAvatar}
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-success rounded-3 fw-bold"
+                  onClick={handleAvatarEditorUpload}
+                  disabled={!avatarEditorReady || uploadingAvatar}
+                >
+                  {uploadingAvatar ? (
+                    <>
+                      <span className="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true" />
+                      Upload...
+                    </>
+                  ) : (
+                    <>
+                      <i className="bi bi-check2-circle me-2" />
+                      Simpan Foto
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       <main>
         <div className="container px-3">
           <div className="row g-4">
@@ -1117,7 +1609,7 @@ export default function ProfilePage() {
                       style={{ width: "100px", height: "100px", fontSize: "2rem", fontWeight: "bold", color: "var(--green)" }}
                     >
                       {user?.avatarUrl ? (
-                        // eslint-disable-next-line @next/next/no-img-element
+                         
                         <img
                           src={user.avatarUrl}
                           alt={user.name || "Avatar"}
@@ -1475,6 +1967,78 @@ export default function ProfilePage() {
                 ) : null}
               </div>
 
+              <div
+                className={`rounded-4 p-3 mb-4 border ${
+                  user?.whatsapp
+                    ? "bg-success bg-opacity-10 border-success border-opacity-25"
+                    : "bg-warning bg-opacity-10 border-warning border-opacity-25"
+                }`}
+              >
+                <div className="d-flex justify-content-between align-items-start gap-3 flex-wrap">
+                  <div>
+                    <div className="fw-bold text-dark mb-1">
+                      <i className={`bi ${user?.whatsapp ? "bi-whatsapp text-success" : "bi-whatsapp text-warning"} me-2`} />
+                      {user?.whatsapp ? "WhatsApp sudah tertaut" : "WhatsApp belum tertaut"}
+                    </div>
+                    <div className="text-muted small">
+                      {user?.whatsapp
+                        ? `Akun ini sudah terhubung ke WhatsApp: +${user.whatsapp}.`
+                        : "Tautkan WhatsApp Anda agar bisa menanyakan saldo dan riwayat transaksi langsung lewat WhatsApp bot."}
+                    </div>
+                  </div>
+                  <span
+                    className={`badge rounded-pill ${
+                      user?.whatsapp
+                        ? "bg-success text-white"
+                        : "bg-warning text-dark"
+                    }`}
+                  >
+                    {user?.whatsapp ? "Tertaut" : "Belum Tertaut"}
+                  </span>
+                </div>
+
+                <div className="mt-3">
+                  {user?.whatsapp ? (
+                    <div className="d-flex gap-2 align-items-center">
+                      <input
+                        type="text"
+                        className="form-control form-control-sm border-light bg-white shadow-sm"
+                        value={`+${user.whatsapp}`}
+                        disabled
+                        style={{ borderRadius: "10px", maxWidth: "240px" }}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-outline-danger btn-sm rounded-3"
+                        onClick={handleDisconnectWhatsApp}
+                        disabled={linkingWhatsApp}
+                      >
+                        {linkingWhatsApp ? "Memproses..." : "Putuskan Tautan"}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="d-flex gap-2 align-items-center flex-wrap">
+                      <input
+                        type="tel"
+                        className="form-control form-control-sm border-light bg-white shadow-sm"
+                        placeholder="Contoh: 08123456789 atau 628123456789"
+                        value={whatsappInput}
+                        onChange={(e) => setWhatsappInput(e.target.value)}
+                        style={{ borderRadius: "10px", maxWidth: "260px" }}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-warning btn-sm rounded-3 fw-bold text-dark"
+                        onClick={handleConnectWhatsApp}
+                        disabled={!whatsappInput.trim() || linkingWhatsApp}
+                      >
+                        {linkingWhatsApp ? "Menghubungkan..." : "Tautkan WhatsApp"}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+
               <div className="row g-3">
                 {connectedAccounts.map((account) => {
                   const theme = getConnectedAccountTheme(account.provider);
@@ -1705,7 +2269,7 @@ export default function ProfilePage() {
                            className="rounded-circle overflow-hidden border bg-light d-flex align-items-center justify-content-center flex-shrink-0"
                            style={{ width: "40px", height: "40px" }}
                          >
-                           {/* eslint-disable-next-line @next/next/no-img-element */}
+                           { }
                            <img
                              src={icon.src}
                              alt={icon.alt}

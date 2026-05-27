@@ -3,12 +3,14 @@ import "sweetalert2/dist/sweetalert2.min.css";
 import "./globals.css";
 import { cache } from "react";
 import AppProviders from "@/components/AppProviders";
+import AiAssistant from "@/components/AiAssistant";
 import CsrfClientBootstrap from "@/components/CsrfClientBootstrap";
 import ExtensionErrorGuard from "@/components/ExtensionErrorGuard";
 import PageProgressBar from "@/components/PageProgressBar";
 import PageTransition from "@/components/PageTransition";
 import PageTracker from "@/components/PageTracker";
 import ThemeBootstrapClient from "@/components/ThemeBootstrapClient";
+import TurnstileNavigationGuard from "@/components/TurnstileNavigationGuard";
 import { readDbReadonly } from "@/lib/db";
 import { buildSiteTitleTemplate, getDefaultSiteAssets, getSiteSettingsFromDb, parseMetaKeywords } from "@/lib/site-settings";
 import { getConfiguredSiteUrl, toMetadataBase } from "@/lib/site-url";
@@ -114,7 +116,7 @@ export default async function RootLayout({ children }) {
   const siteSettings = await loadSiteSettings();
   const cookieStore = await cookies();
   const userLanguage = cookieStore.get("aryashop_ui_language")?.value || siteSettings.language || "id";
-  
+
   // Generate JSON-LD schemas
   const organizationSchema = generateOrganizationSchema(siteSettings);
   const localBusinessSchema = generateLocalBusinessSchema(siteSettings);
@@ -126,10 +128,12 @@ export default async function RootLayout({ children }) {
         <link rel="dns-prefetch" href="https://fonts.googleapis.com" />
         <link rel="dns-prefetch" href="https://cdn.jsdelivr.net" />
         <link rel="dns-prefetch" href="https://flagcdn.com" />
+        <link rel="dns-prefetch" href="https://challenges.cloudflare.com" />
         
         {/* Preconnect to critical origins */}
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link rel="preconnect" href="https://cdn.jsdelivr.net" crossOrigin="anonymous" />
+        <link rel="preconnect" href="https://challenges.cloudflare.com" />
         
         <script
           suppressHydrationWarning
@@ -186,12 +190,15 @@ export default async function RootLayout({ children }) {
           dangerouslySetInnerHTML={{ __html: JSON.stringify(searchActionSchema) }}
         />
         <CsrfClientBootstrap />
+        <TurnstileNavigationGuard />
         <PageTracker />
         <PageProgressBar />
         <AppProviders initialSiteSettings={siteSettings}>
           <ThemeBootstrapClient />
           <ExtensionErrorGuard />
+
           <PageTransition>{children}</PageTransition>
+          <AiAssistant />
         </AppProviders>
       </body>
     </html>

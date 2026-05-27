@@ -161,6 +161,7 @@ export async function POST(request) {
           counter: credentialCounter,
           transports: Array.isArray(dbCredential.transports) ? dbCredential.transports : [],
         },
+        requireUserVerification: false,
       });
       console.log("[WEBAUTHN] Authentication verification successful:", {
         authenticationInfoKeys: Object.keys(verification.authenticationInfo || {}),

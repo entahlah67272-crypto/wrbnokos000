@@ -2,9 +2,29 @@ import { NextResponse } from "next/server";
 import { updateDb } from "@/lib/db";
 import { hashPassword } from "@/lib/security";
 import { isStrongPassword } from "@/lib/sanitization";
+import {
+  consumeAuthRateLimit,
+  getAuthRateLimitKey,
+  getClientIpFromRequest
+} from "@/lib/auth-rate-limit";
 
 export async function POST(req) {
   try {
+    // SECURITY: Rate limit to prevent brute-forcing reset tokens.
+    const clientIp = getClientIpFromRequest(req);
+    const rateLimit = consumeAuthRateLimit(
+      getAuthRateLimitKey("reset-password:ip", clientIp),
+      { limit: 10, windowMs: 15 * 60 * 1000 }
+    );
+    if (rateLimit.limited) {
+      const response = NextResponse.json(
+        { message: "Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi." },
+        { status: 429 }
+      );
+      response.headers.set("retry-after", String(rateLimit.retryAfterSeconds || 60));
+      return response;
+    }
+
     const payload = await req.json();
     const token = String(payload?.token || "").trim();
     const password = typeof payload?.password === "string" ? payload.password : "";

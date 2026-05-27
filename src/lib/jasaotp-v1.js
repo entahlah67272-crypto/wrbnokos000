@@ -1,5 +1,6 @@
 import axios from "axios";
-import { extractOtpCode } from "@/lib/oceansim";
+import chalk from "chalk";
+const TAG = chalk.bgCyan.black.bold(" JasaOTP-V1 ");
 
 const DEFAULT_JASAOTP_V1_BASE_URL = "https://api.jasaotp.id/v1";
 const DEFAULT_PROVIDER_CACHE_TTL_MS = 30_000;
@@ -69,6 +70,13 @@ async function jasaOtpV1Get(path, params = {}, options = {}) {
   const url = `${baseUrl}${path}`;
   const allowBusinessFailure = Boolean(options.allowBusinessFailure);
 
+  console.log(
+    TAG,
+    chalk.cyan("GET"),
+    chalk.white(url),
+    chalk.gray(JSON.stringify(params))
+  );
+
   try {
     const response = await axios.get(url, {
       params,
@@ -79,7 +87,20 @@ async function jasaOtpV1Get(path, params = {}, options = {}) {
     });
 
     const payload = response?.data;
+
+    console.log(
+      TAG,
+      chalk.green("✔ Response"),
+      chalk.white(url),
+      chalk.gray(`status=${response?.status}`)
+    );
+
     if (!allowBusinessFailure && (payload?.success === false || Number(payload?.code) >= 400)) {
+      console.error(
+        TAG,
+        chalk.red("✘ Business Error"),
+        chalk.yellow(payload?.message || "-")
+      );
       throw createJasaOtpV1Error(payload?.message || "Provider JasaOTP V1 mengembalikan response gagal.", 400, payload);
     }
 
@@ -88,6 +109,11 @@ async function jasaOtpV1Get(path, params = {}, options = {}) {
     if (error.source === "jasaotpv1") throw error;
     const status = error?.response?.status || 502;
     const payload = error?.response?.data || null;
+    console.error(
+      TAG,
+      chalk.red(`✘ HTTP Error [${status}]`),
+      chalk.yellow(error?.message || "-")
+    );
     throw createJasaOtpV1Error(error?.message || "Gagal menghubungi provider JasaOTP V1.", status, payload);
   }
 }
@@ -98,10 +124,12 @@ export async function getJasaOtpV1Countries() {
 
   const cached = providerCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
+    console.log(TAG, chalk.magenta("[CACHE HIT]"), chalk.gray(cacheKey));
     return cloneValue(cached.value);
   }
+  console.log(TAG, chalk.yellow("[CACHE MISS]"), chalk.gray(cacheKey));
 
-  const payload = await jasaOtpV1Get("/negara.php", { api_key: getJasaOtpApiKey() });
+  const payload = await jasaOtpV1Get("/negara.php");
   const data = Array.isArray(payload?.data) ? payload.data : [];
 
   const countries = data.map((item) => {
@@ -117,6 +145,8 @@ export async function getJasaOtpV1Countries() {
     };
   }).filter((c) => c.name);
 
+  console.log(TAG, chalk.green(`✔ Countries loaded: ${countries.length}`));
+
   providerCache.set(cacheKey, {
     value: cloneValue(countries),
     expiresAt: Date.now() + ttl
@@ -131,11 +161,12 @@ export async function getJasaOtpV1Operators(countryId) {
 
   const cached = providerCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
+    console.log(TAG, chalk.magenta("[CACHE HIT]"), chalk.gray(cacheKey));
     return cloneValue(cached.value);
   }
+  console.log(TAG, chalk.yellow("[CACHE MISS]"), chalk.gray(cacheKey));
 
   const payload = await jasaOtpV1Get("/operator.php", {
-    api_key: getJasaOtpApiKey(),
     negara: countryId
   });
   const key = String(countryId);
@@ -156,6 +187,8 @@ export async function getJasaOtpV1Operators(countryId) {
     operators.unshift({ id: "any", operatorId: "any", name: "any", image: null });
   }
 
+  console.log(TAG, chalk.green(`✔ Operators loaded: ${operators.length}`), chalk.gray(`countryId=${countryId}`));
+
   providerCache.set(cacheKey, {
     value: cloneValue(operators),
     expiresAt: Date.now() + ttl
@@ -170,11 +203,12 @@ export async function getJasaOtpV1Services(countryId) {
 
   const cached = providerCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
+    console.log(TAG, chalk.magenta("[CACHE HIT]"), chalk.gray(cacheKey));
     return cloneValue(cached.value);
   }
+  console.log(TAG, chalk.yellow("[CACHE MISS]"), chalk.gray(cacheKey));
 
   const payload = await jasaOtpV1Get("/layanan.php", {
-    api_key: getJasaOtpApiKey(),
     negara: countryId
   });
   const key = String(countryId);
@@ -191,6 +225,8 @@ export async function getJasaOtpV1Services(countryId) {
     stock: toPositiveInteger(item?.stok)
   })).filter((s) => s.serviceId && s.serviceName);
 
+  console.log(TAG, chalk.green(`✔ Services loaded: ${services.length}`), chalk.gray(`countryId=${countryId}`));
+
   providerCache.set(cacheKey, {
     value: cloneValue(services),
     expiresAt: Date.now() + ttl
@@ -199,7 +235,13 @@ export async function getJasaOtpV1Services(countryId) {
   return services;
 }
 
-export async function createJasaOtpV1Order({ countryId, serviceId, operatorId }) {
+export async function createJasaOtpV1Order(countryId, serviceId, operatorId) {
+  console.log(
+    TAG,
+    chalk.blue("➕ Create Order"),
+    chalk.white(`country=${countryId} service=${serviceId} operator=${operatorId || "any"}`)
+  );
+
   const payload = await jasaOtpV1Get("/order.php", {
     api_key: getJasaOtpApiKey(),
     negara: countryId,
@@ -212,8 +254,20 @@ export async function createJasaOtpV1Order({ countryId, serviceId, operatorId })
   const number = String(orderData?.number || "").trim();
 
   if (!orderId || !number) {
+    console.error(
+      TAG,
+      chalk.red("✘ Order incomplete"),
+      chalk.yellow(payload?.message || "-")
+    );
     throw createJasaOtpV1Error(payload?.message || "Response order JasaOTP V1 tidak lengkap.", 502, payload);
   }
+
+  console.log(
+    TAG,
+    chalk.green("✔ Order Created"),
+    chalk.white(`orderId=${orderId}`),
+    chalk.cyan(`number=${number}`)
+  );
 
   return {
     orderId,
@@ -226,6 +280,8 @@ export async function createJasaOtpV1Order({ countryId, serviceId, operatorId })
 }
 
 export async function getJasaOtpV1OrderStatus(orderId) {
+  console.log(TAG, chalk.blue("🔍 Check Status"), chalk.white(`orderId=${orderId}`));
+
   const payload = await jasaOtpV1Get("/sms.php", {
     api_key: getJasaOtpApiKey(),
     id: orderId
@@ -234,34 +290,55 @@ export async function getJasaOtpV1OrderStatus(orderId) {
   if (payload?.success === false) {
     const msg = normalizeText(payload?.message);
     if (msg.includes("tidak ditemukan") || msg.includes("not found") || msg.includes("no order")) {
+      console.warn(TAG, chalk.red("✘ Order not found"), chalk.gray(`orderId=${orderId}`));
       return { orderId, status: "canceled", sms: "Order tidak ditemukan provider.", otpCode: "" };
     }
-    // If it's just "otp belum masuk", we treat as waiting
+    // Treat other failures as waiting
+    console.warn(TAG, chalk.yellow("⏳ Waiting (business failure)"), chalk.gray(`orderId=${orderId}`));
     return { orderId, status: "waiting", sms: "", otpCode: "" };
   }
 
-  const otpCode = extractOtpCode(payload?.data?.otp || payload?.otp || payload?.message);
-  const sms = payload?.data?.sms || payload?.sms || payload?.message || "";
+  const rawOtp = String(payload?.data?.otp || payload?.otp || "").trim();
+  const sms = String(payload?.data?.sms || payload?.sms || payload?.message || "").trim();
 
-  if (otpCode) {
+  // "Menunggu" means still pending for OTP
+  if (!rawOtp || normalizeText(rawOtp) === "menunggu") {
+    console.log(TAG, chalk.yellow("⏳ Waiting OTP"), chalk.gray(`orderId=${orderId}`));
     return {
       orderId,
-      status: "received",
-      sms: sms || `Kode OTP: ${otpCode}`,
-      otpCode
+      status: "waiting",
+      sms: "",
+      otpCode: ""
     };
   }
 
+  const otpCode = rawOtp;
+
+  console.log(
+    TAG,
+    chalk.green("✔ OTP Received"),
+    chalk.white(`orderId=${orderId}`),
+    chalk.cyan(`otp=${otpCode}`)
+  );
+
   return {
     orderId,
-    status: "waiting",
-    sms: "",
-    otpCode: ""
+    status: "received",
+    sms: sms || `Kode OTP: ${otpCode}`,
+    otpCode
   };
 }
 
 export async function setJasaOtpV1OrderStatus(orderId, status) {
+  console.log(
+    TAG,
+    chalk.blue("🚫 Cancel Order"),
+    chalk.white(`orderId=${orderId}`),
+    chalk.gray(`status=${status}`)
+  );
+
   if (status !== "cancel") {
+    console.error(TAG, chalk.red("✘ Invalid status:"), chalk.yellow(status));
     throw createJasaOtpV1Error("Hanya status cancel yang didukung.", 400);
   }
 
@@ -269,6 +346,13 @@ export async function setJasaOtpV1OrderStatus(orderId, status) {
     api_key: getJasaOtpApiKey(),
     id: orderId
   });
+
+  console.log(
+    TAG,
+    chalk.green("✔ Order Cancelled"),
+    chalk.white(`orderId=${orderId}`),
+    chalk.cyan(`refund=${toPositiveInteger(payload?.data?.refunded_amount)}`)
+  );
 
   return {
     status: true,

@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 
-const CHECK_INTERVAL_MS = 2_000;
+const CHECK_INTERVAL_MS = 15_000;
 
 function buildMaintenanceCheckUrl() {
   const url = new URL("/api/site-settings", window.location.origin);
@@ -55,18 +55,22 @@ export default function MaintenanceAutoReload() {
   useEffect(() => {
     let active = true;
     let checking = false;
+    let reloadTriggered = false;
 
     async function checkMaintenance() {
-      if (!active || checking) {
+      if (!active || checking || reloadTriggered) {
         return;
       }
 
       checking = true;
-      const enabled = await readMaintenanceEnabled();
-      checking = false;
-
-      if (active && !enabled) {
-        leaveMaintenancePage();
+      try {
+        const enabled = await readMaintenanceEnabled();
+        if (active && !enabled && !reloadTriggered) {
+          reloadTriggered = true;
+          leaveMaintenancePage();
+        }
+      } finally {
+        checking = false;
       }
     }
 

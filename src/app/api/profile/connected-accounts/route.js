@@ -6,6 +6,7 @@ import {
   normalizeAuthProvider,
   sanitizeUser
 } from "@/lib/auth";
+import { methodNotAllowedResponse } from "@/lib/api-error-response";
 import { updateDb } from "@/lib/db";
 
 function clearProviderFields(user, provider) {
@@ -103,21 +104,10 @@ export async function DELETE(request) {
   });
 }
 
-function shouldShowErrorPage(request) {
-  const accept = String(request.headers.get("accept") || "").toLowerCase();
-  return accept.includes("text/html");
-}
-
 export async function GET(request) {
-  if (shouldShowErrorPage(request)) {
-    return NextResponse.rewrite(new URL("/405", request.url), { status: 405 });
-  }
-  return NextResponse.json({ message: "Metode GET tidak diijinkan." }, { status: 405 });
+  return methodNotAllowedResponse(request, "GET");
 }
 
 export async function POST(request) {
-  if (shouldShowErrorPage(request)) {
-    return NextResponse.rewrite(new URL("/405", request.url), { status: 405 });
-  }
-  return NextResponse.json({ message: "Metode POST tidak diijinkan." }, { status: 405 });
+  return methodNotAllowedResponse(request, "POST");
 }

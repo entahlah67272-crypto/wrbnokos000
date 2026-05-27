@@ -53,7 +53,7 @@ async function triggerAutoCheck() {
     await ensureTelegramBotReady("scheduler-auto-check");
     const { autoCheckOtpStatus } = await import("@/lib/auto-order-check");
     const result = await withLongRunWarning(autoCheckOtpStatus(), AUTO_CHECK_TIMEOUT_MS, "Auto-check");
-    if (Number(result?.checkedCount || 0) > 0 || Number(result?.updatedCount || 0) > 0 || Number(result?.notificationCount || 0) > 0) {
+    if (Number(result?.updatedCount || 0) > 0 || Number(result?.notificationCount || 0) > 0) {
       console.log("[AUTO-OPS] Auto-check completed:", result);
     }
     return true;
@@ -98,7 +98,7 @@ async function triggerAutoTopupCheck() {
     await ensureTelegramBotReady("scheduler-auto-topup");
     const { autoCheckPendingTopups } = await import("@/lib/auto-topup-check");
     const result = await withLongRunWarning(autoCheckPendingTopups(), AUTO_TOPUP_TIMEOUT_MS, "Auto-topup check");
-    if (Number(result?.checkedCount || 0) > 0 || Number(result?.updatedCount || 0) > 0 || Number(result?.creditedCount || 0) > 0 || Number(result?.notificationCount || 0) > 0) {
+    if (Number(result?.updatedCount || 0) > 0 || Number(result?.creditedCount || 0) > 0 || Number(result?.notificationCount || 0) > 0) {
       console.log("[AUTO-OPS] Auto-topup check completed:", result);
     }
     return true;

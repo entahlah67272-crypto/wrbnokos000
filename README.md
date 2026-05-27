@@ -164,6 +164,9 @@ SESSION_COOKIE_SECRET=change-me
 NEXT_PUBLIC_SITE_URL=http://localhost:3000
 NEXT_PUBLIC_SITE_NAME=ARYANOKOS
 PORT=3000
+NEXT_PUBLIC_TURNSTILE_SITE_KEY=
+TURNSTILE_SECRET_KEY=
+TURNSTILE_ENABLED=false
 ```
 
 ## Script NPM
@@ -182,6 +185,7 @@ PORT=3000
 | `/` | Landing page |
 | `/login` | Login user |
 | `/register` | Register user |
+| `/security-verification` | Halaman verifikasi awal Cloudflare Turnstile |
 | `/dashboard` | Dashboard user |
 | `/orders` | Riwayat order |
 | `/topup` | Top up saldo |
@@ -255,6 +259,7 @@ Checklist deploy:
 
 - Simpan API key, OAuth secret, token bot, admin password, dan cron secret hanya di environment variable.
 - Jangan commit `.env`, `.env.local`, database lokal, log, atau file backup sensitif.
+- Untuk mengaktifkan halaman verifikasi awal, isi `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`, dan `TURNSTILE_COOKIE_SECRET` dari Cloudflare Turnstile.
 - Gunakan HTTPS di production.
 - Rotasi secret jika pernah terlanjur masuk repository publik.
 - Batasi akses dashboard admin dan API key reseller sesuai kebutuhan.

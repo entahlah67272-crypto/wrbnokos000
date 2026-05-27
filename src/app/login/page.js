@@ -172,8 +172,10 @@ export default function LoginPage() {
   const { getToken } = useRecaptcha();
   const [form, setForm] = useState({
     email: "",
-    password: ""
+    password: "",
+    whatsapp: ""
   });
+  const [loginMethod, setLoginMethod] = useState("credentials");
   const [submitting, setSubmitting] = useState(false);
   const [googleSubmitting, setGoogleSubmitting] = useState(false);
   const [githubSubmitting, setGithubSubmitting] = useState(false);
@@ -358,6 +360,57 @@ export default function LoginPage() {
       router.refresh();
     } catch {
       await showErrorAlert(copy.auth_error, copy.auth_fail_msg);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+  async function onWhatsAppSubmit(event) {
+    event.preventDefault();
+
+    const rawWa = form.whatsapp || "";
+    let cleaned = rawWa.trim().replace(/\D/g, "");
+    if (cleaned.startsWith("0")) {
+      cleaned = "62" + cleaned.slice(1);
+    } else if (cleaned.startsWith("8")) {
+      cleaned = "628" + cleaned.slice(1);
+    }
+
+    if (!cleaned || cleaned.length < 8 || cleaned.length > 15) {
+      await showErrorAlert(copy.validation_error || "Validasi", "Nomor WhatsApp tidak valid. Gunakan format seperti 08123456789.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const recaptchaToken = await getToken("login");
+      const response = await fetch("/api/auth/login-wa", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          whatsapp: cleaned,
+          recaptchaToken,
+          language: siteSettings.language
+        })
+      });
+
+      const data = await response.json();
+      if (!response.ok) {
+        await showErrorAlert(copy.login_failed || "Login Gagal", data.message || "Gagal masuk menggunakan WhatsApp.");
+        return;
+      }
+
+      if (data.requiresOtpVerification && data.otpSession) {
+        setOtpSessionId(data.otpSession);
+        setOtpEmail(data.user?.whatsapp || cleaned);
+        setOtpMethod("whatsapp");
+        setOtpExpiresAt(data.otpExpiresAt || 0);
+
+        setShowOtpVerification(true);
+        await showSuccessAlert(copy.login_verify_otp || "Verifikasi OTP", data.message || "OTP telah dikirim ke WhatsApp Anda.");
+      }
+    } catch (err) {
+      console.error(err);
+      await showErrorAlert(copy.auth_error || "Kesalahan", "Gagal menghubungi server.");
     } finally {
       setSubmitting(false);
     }
@@ -623,90 +676,179 @@ export default function LoginPage() {
               )}
             </div>
 
-            <form onSubmit={onSubmit} noValidate>
-              <div className="kv-form-group">
-                <label className="kv-label" htmlFor="email">
-                  {copy.login_email}
-                </label>
-                <div className="kv-input-group">
-                  <span className="kv-input-group-icon">
-                    <i className="bi bi-envelope-fill" />
-                  </span>
-                  <input
-                    id="email"
-                    name="email"
-                    type="email"
-                    className="kv-input"
-                    placeholder={copy.login_emailPlaceholder}
-                    value={form.email}
-                    onChange={onChange}
-                    autoComplete="email"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    maxLength={255}
-                    required
-                  />
-                </div>
-              </div>
-
-              <div className="kv-form-group">
-                <label className="kv-label" htmlFor="password">
-                  {copy.login_password}
-                </label>
-                <div className="kv-input-group">
-                  <span className="kv-input-group-icon">
-                    <i className="bi bi-lock-fill" />
-                  </span>
-                  <input
-                    id="password"
-                    name="password"
-                    type={showPassword ? "text" : "password"}
-                    className="kv-input"
-                    placeholder={copy.login_passwordPlaceholder}
-                    value={form.password}
-                    onChange={onChange}
-                    autoComplete="current-password"
-                    maxLength={256}
-                    required
-                  />
-                  <button type="button" className="show-pass" onClick={() => setShowPassword((prev) => !prev)}>
-                    <i className={`bi ${showPassword ? "bi-eye-slash" : "bi-eye"}`} />
-                  </button>
-                </div>
-              </div>
-
-              <div className="kv-auth-inline-row">
-                <div className="kv-helper-text m-0">{copy.login_helper}</div>
-                <Link href="/forgot-password" title={copy.forgot_title} className="kv-auth-inline-link" scroll={false} prefetch={false}>
-                  {copy.forgot_title}?
-                </Link>
-              </div>
-
+            
+            <div className="kv-login-tabs mb-4" style={{
+              display: "flex",
+              borderBottom: "1px solid #dee2e6",
+              marginBottom: "20px"
+            }}>
               <button
-                type="submit"
-                className="kv-btn kv-btn-primary kv-btn-full"
-                disabled={submitting || googleSubmitting || githubSubmitting || telegramSubmitting}
+                type="button"
+                className="kv-login-tab-btn py-2 px-3 fw-bold"
+                style={{
+                  border: "none",
+                  background: "none",
+                  borderBottom: loginMethod === "credentials" ? "3px solid " + (siteSettings.themeColor || "#10b981") : "none",
+                  color: loginMethod === "credentials" ? "var(--text)" : "var(--muted)",
+                  flex: 1,
+                  textAlign: "center",
+                  cursor: "pointer"
+                }}
+                onClick={() => setLoginMethod("credentials")}
               >
-                {submitting ? copy.login_submitting : copy.login_submit}
+                <i className="bi bi-envelope me-2"></i>Email & Password
               </button>
-
-              {showResend && (
-                <div className="mt-3 text-center">
-                   <button 
-                     type="button" 
-                     className="btn btn-link text-primary p-0 text-decoration-none small fw-bold"
-                     onClick={handleResendVerification}
-                     disabled={resending}
-                   >
-                     {resending ? "Mengirim ulang..." : "Kirim ulang link verifikasi ke email saya"}
-                   </button>
+              <button
+                type="button"
+                className="kv-login-tab-btn py-2 px-3 fw-bold"
+                style={{
+                  border: "none",
+                  background: "none",
+                  borderBottom: loginMethod === "whatsapp" ? "3px solid " + (siteSettings.themeColor || "#10b981") : "none",
+                  color: loginMethod === "whatsapp" ? "var(--text)" : "var(--muted)",
+                  flex: 1,
+                  textAlign: "center",
+                  cursor: "pointer"
+                }}
+                onClick={() => setLoginMethod("whatsapp")}
+              >
+                <i className="bi bi-whatsapp me-2"></i>WhatsApp OTP
+              </button>
+            </div>
+    
+            {loginMethod === "credentials" ? (
+              <form onSubmit={onSubmit} noValidate>
+                            <div className="kv-form-group">
+                              <label className="kv-label" htmlFor="email">
+                                {copy.login_email}
+                              </label>
+                              <div className="kv-input-group">
+                                <span className="kv-input-group-icon">
+                                  <i className="bi bi-envelope-fill" />
+                                </span>
+                                <input
+                                  id="email"
+                                  name="email"
+                                  type="email"
+                                  className="kv-input"
+                                  placeholder={copy.login_emailPlaceholder}
+                                  value={form.email}
+                                  onChange={onChange}
+                                  autoComplete="email"
+                                  autoCapitalize="none"
+                                  spellCheck={false}
+                                  maxLength={255}
+                                  required
+                                />
+                              </div>
+                            </div>
+              
+                            <div className="kv-form-group">
+                              <label className="kv-label" htmlFor="password">
+                                {copy.login_password}
+                              </label>
+                              <div className="kv-input-group">
+                                <span className="kv-input-group-icon">
+                                  <i className="bi bi-lock-fill" />
+                                </span>
+                                <input
+                                  id="password"
+                                  name="password"
+                                  type={showPassword ? "text" : "password"}
+                                  className="kv-input"
+                                  placeholder={copy.login_passwordPlaceholder}
+                                  value={form.password}
+                                  onChange={onChange}
+                                  autoComplete="current-password"
+                                  maxLength={256}
+                                  required
+                                />
+                                <button type="button" className="show-pass" onClick={() => setShowPassword((prev) => !prev)}>
+                                  <i className={`bi ${showPassword ? "bi-eye-slash" : "bi-eye"}`} />
+                                </button>
+                              </div>
+                            </div>
+              
+                            <div className="kv-auth-inline-row">
+                              <div className="kv-helper-text m-0">{copy.login_helper}</div>
+                              <Link href="/forgot-password" title={copy.forgot_title} className="kv-auth-inline-link" scroll={false} prefetch={false}>
+                                {copy.forgot_title}?
+                              </Link>
+                            </div>
+              
+                            <button
+                              type="submit"
+                              className="kv-btn kv-btn-primary kv-btn-full"
+                              disabled={submitting || googleSubmitting || githubSubmitting || telegramSubmitting}
+                            >
+                              {submitting ? copy.login_submitting : copy.login_submit}
+                            </button>
+              
+                            {showResend && (
+                              <div className="mt-3 text-center">
+                                 <button 
+                                   type="button" 
+                                   className="btn btn-link text-primary p-0 text-decoration-none small fw-bold"
+                                   onClick={handleResendVerification}
+                                   disabled={resending}
+                                 >
+                                   {resending ? "Mengirim ulang..." : "Kirim ulang link verifikasi ke email saya"}
+                                 </button>
+                              </div>
+                            )}
+                          </form>
+            ) : (
+              <form onSubmit={onWhatsAppSubmit} noValidate>
+                <div className="kv-form-group">
+                  <label className="kv-label" htmlFor="whatsapp">
+                    Nomor WhatsApp
+                  </label>
+                  <div className="kv-input-group">
+                    <span className="kv-input-group-icon">
+                      <i className="bi bi-whatsapp" />
+                    </span>
+                    <input
+                      id="whatsapp"
+                      name="whatsapp"
+                      type="tel"
+                      className="kv-input"
+                      placeholder="Contoh: 08123456789"
+                      value={form.whatsapp}
+                      onChange={onChange}
+                      autoComplete="tel"
+                      maxLength={15}
+                      required
+                    />
+                  </div>
                 </div>
-              )}
-            </form>
+
+                <button
+                  type="submit"
+                  className="kv-btn kv-btn-primary kv-btn-full"
+                  disabled={submitting}
+                >
+                  {submitting ? "Mengirim OTP..." : "Kirim OTP via WhatsApp"}
+                </button>
+              </form>
+            )}
+    
 
             <div className="kv-auth-divider">
               <span>{copy.login_or}</span>
             </div>
+
+            {loginMethod === "credentials" && (
+              <button
+                type="button"
+                className="kv-btn kv-btn-full mb-2 d-flex align-items-center justify-content-center gap-2"
+                style={{ backgroundColor: "#25d366", color: "white", border: "none" }}
+                disabled={submitting || googleSubmitting || githubSubmitting || telegramSubmitting || fingerprintSubmitting}
+                onClick={() => setLoginMethod("whatsapp")}
+              >
+                <i className="bi bi-whatsapp" />
+                Masuk dengan WhatsApp OTP
+              </button>
+            )}
 
             
             <button
@@ -760,6 +902,34 @@ export default function LoginPage() {
 
         <div className="kv-auth-page-footer">&copy; 2026 {siteSettings.siteName}</div>
       </div>
+      {siteSettings.waPairingNumber && (
+        <a
+          href={`https://wa.me/${siteSettings.waPairingNumber.replace(/\D/g, "")}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          style={{
+            position: "fixed",
+            bottom: "20px",
+            right: "20px",
+            width: "60px",
+            height: "60px",
+            backgroundColor: "#25d366",
+            borderRadius: "50%",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            boxShadow: "0 4px 10px rgba(0,0,0,0.3)",
+            color: "white",
+            fontSize: "30px",
+            zIndex: 9999,
+            transition: "all 0.3s ease"
+          }}
+          className="whatsapp-float-btn"
+          title="Hubungi WhatsApp Bot"
+        >
+          <i className="bi bi-whatsapp"></i>
+        </a>
+      )}
     </div>
   );
 }

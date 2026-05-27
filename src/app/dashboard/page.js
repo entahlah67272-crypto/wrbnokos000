@@ -6,7 +6,6 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import AppBottomNav from "@/components/AppBottomNav";
 import StatusPage from "@/components/StatusPage";
 import CountryFlag from "@/components/CountryFlag";
-import NotificationIcon from "@/components/NotificationIcon";
 import { SkeletonLoader } from "@/components/SkeletonLoader";
 import useSiteSettings from "@/hooks/useSiteSettings";
 import useMaintenanceStatus from "@/hooks/useMaintenanceStatus";
@@ -214,6 +213,77 @@ function getInitials(name) {
     .join("");
 }
 
+function BatteryIndicator() {
+  const [battery, setBattery] = useState({ level: 100, charging: false, supported: true });
+
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !navigator.getBattery) {
+      setBattery((prev) => ({ ...prev, supported: false }));
+      return;
+    }
+
+    let batteryManager;
+
+    const updateBattery = () => {
+      setBattery({
+        level: Math.round(batteryManager.level * 100),
+        charging: batteryManager.charging,
+        supported: true
+      });
+    };
+
+    navigator.getBattery().then((bm) => {
+      batteryManager = bm;
+      updateBattery();
+      batteryManager.addEventListener("levelchange", updateBattery);
+      batteryManager.addEventListener("chargingchange", updateBattery);
+    }).catch(() => {
+      setBattery((prev) => ({ ...prev, supported: false }));
+    });
+
+    return () => {
+      if (batteryManager) {
+        batteryManager.removeEventListener("levelchange", updateBattery);
+        batteryManager.removeEventListener("chargingchange", updateBattery);
+      }
+    };
+  }, []);
+
+  if (!battery.supported) return null;
+
+  const getIcon = () => {
+    if (battery.charging) return "bi-battery-charging";
+    if (battery.level > 90) return "bi-battery-full";
+    if (battery.level > 60) return "bi-battery-half";
+    if (battery.level > 20) return "bi-battery";
+    return "bi-battery-low";
+  };
+
+  const getLevelColor = () => {
+    if (battery.charging) return "text-success";
+    if (battery.level > 20) return "";
+    return "text-danger animate__animated animate__flash animate__infinite animate__slow";
+  };
+
+  return (
+    <div className="kv-battery-indicator d-flex align-items-center gap-2" title={battery.charging ? "Sedang diisi daya" : "Sisa baterai"}>
+      <div className="kv-battery-visual-container">
+        <div className="kv-battery-visual-cap" />
+        <div className="kv-battery-visual-body">
+          <div 
+            className={`kv-battery-visual-fill ${battery.level <= 20 && !battery.charging ? 'is-low' : ''} ${battery.charging ? 'is-charging' : ''}`}
+            style={{ 
+              width: `${battery.level}%`,
+              backgroundColor: battery.charging ? '#22c55e' : (battery.level > 20 ? '#10b981' : '#ef4444')
+            }}
+          />
+        </div>
+      </div>
+      <span className="kv-battery-text">{battery.level}%</span>
+    </div>
+  );
+}
+
 function humanizeProvider(provider, anyLabel = "Any Operator") {
   const rawName =
     provider && typeof provider === "object"
@@ -321,20 +391,24 @@ function getServerFlowLabel(server) {
     return "Sedang dinonaktifkan";
   }
 
-  if (key === "ruangotpindo" || key === "rumahotp") {
-    return "Aplikasi -> Negara -> Rate";
+  if (key === "ruangotp" || key === "rumahotp") {
+    return "Aplikasi -> Negara -> Operator";
   }
 
   if (key === "noktel") {
     return "Aplikasi -> Negara -> ID Telegram";
   }
 
-  if (key === "otpcepat" || key === "jasaotp") {
+  if (key === "otpcepat" || key === "jasaotp" || key === "jasaotpv1") {
     return "Negara -> Operator -> Aplikasi";
   }
 
   if (key === "oceansim") {
     return "Negara -> Aplikasi";
+  }
+
+  if (key === "otpinstan") {
+    return "Negara -> Aplikasi -> Operator";
   }
 
   return "Server aktif";
@@ -435,20 +509,22 @@ function DashboardPageContent() {
     () => serverOptions.filter((item) => item.isActive).length,
     [serverOptions]
   );
-  const isRuangOtpIndoServer = selectedServer?.key === "ruangotpindo";
+  const isRuangOtpServer = selectedServer?.key === "ruangotp";
   const isRumahOtpServer = selectedServer?.key === "rumahotp";
   const isJasaOtpServer = selectedServer?.key === "jasaotp";
+  const isJasaOtpV1Server = selectedServer?.key === "jasaotpv1";
   const isOceanMainServer = selectedServer?.key === "oceansim";
   const isOtpCepatServer = selectedServer?.key === "otpcepat";
   const isVirtusimServer = selectedServer?.key === "virtusim";
   const isNoktelServer = selectedServer?.key === "noktel";
+  const isOtpinstanServer = selectedServer?.key === "otpinstan";
 
-  const isServiceFirstServer = isRuangOtpIndoServer || isRumahOtpServer || isVirtusimServer || isNoktelServer;
-  const isCountryFirstServer = isJasaOtpServer || isOceanMainServer || isOtpCepatServer;
-  const requiresProviderBeforeService = isOtpCepatServer || isJasaOtpServer;
-  const isPricelistServer = isRuangOtpIndoServer || isRumahOtpServer;
-  const requiresProviderId = isRumahOtpServer;
-  const shouldShowServiceCatalogMeta = isCountryFirstServer || isNoktelServer;
+  const isServiceFirstServer = isRuangOtpServer || isRumahOtpServer || isVirtusimServer || isNoktelServer;
+  const isCountryFirstServer = isJasaOtpServer || isJasaOtpV1Server || isOceanMainServer || isOtpCepatServer;
+  const requiresProviderBeforeService = isOtpCepatServer || isJasaOtpServer || isJasaOtpV1Server;
+  const isPricelistServer = isRuangOtpServer || isRumahOtpServer;
+  const requiresProviderId = isRumahOtpServer || isRuangOtpServer;
+  const shouldShowServiceCatalogMeta = isCountryFirstServer || isNoktelServer || isOtpinstanServer;
   const selectedService = useMemo(
     () => services.find((item) => item.serviceId === selectedServiceId) || null,
     [services, selectedServiceId]
@@ -479,7 +555,7 @@ function DashboardPageContent() {
   );
   const activeBalance = useMemo(() => toPositiveInteger(user?.balance), [user?.balance]);
   const selectedServicePrice = useMemo(() => {
-    if (isCountryFirstServer) {
+    if (isCountryFirstServer || isOtpinstanServer) {
       return toPositiveInteger(selectedService?.price);
     }
 
@@ -493,7 +569,7 @@ function DashboardPageContent() {
     }
 
     return toPositiveInteger(selectedPricelist?.price);
-  }, [isCountryFirstServer, isNoktelServer, selectedCountry?.pricelist, selectedPricelist?.price, selectedProviderOption?.price, selectedService?.price]);
+  }, [isCountryFirstServer, isNoktelServer, isOtpinstanServer, selectedCountry?.pricelist, selectedPricelist?.price, selectedProviderOption?.price, selectedService?.price]);
 
   const discountedPrice = useMemo(() => {
     if (!promoApplied || !selectedServicePrice) return selectedServicePrice;
@@ -586,7 +662,7 @@ function DashboardPageContent() {
     (!isCountryFirstServer || Boolean(selectedCountryId)) &&
     (!requiresProviderBeforeService || Boolean(selectedProvider));
   const canUseCountryStep = Boolean(selectedServerId) && (!isServiceFirstServer || Boolean(selectedServiceId));
-  const canUseProviderStep = Boolean(selectedCountryId);
+  const canUseProviderStep = Boolean(selectedCountryId) && (!isOtpinstanServer || Boolean(selectedServiceId));
 
   const isServerSelected = !!selectedServerId;
   const isServiceSelected = !!selectedServiceId;
@@ -599,7 +675,7 @@ function DashboardPageContent() {
       ? isOperatorSelected
       : isCountrySelected;
   const showCountryStep = isServiceFirstServer ? isServiceSelected : isServerSelected;
-  const showOperatorStep = isCountrySelected && (requiresProviderBeforeService ? true : isCountryFirstServer ? isServiceSelected : (isPricelistServer ? pricelistLocked : true));
+  const showOperatorStep = isCountrySelected && (requiresProviderBeforeService ? true : isCountryFirstServer ? isServiceSelected : isOtpinstanServer ? isServiceSelected : (isPricelistServer ? pricelistLocked : true));
   const showOrderSummary = isCountrySelected && isOperatorSelected && isServiceSelected;
   const operatorLabel = isNoktelServer ? "ID Telegram" : (copy.dashboard_operator || "Operator");
   const operatorStepTitle = isNoktelServer ? "Pilih ID Telegram" : (copy.dashboard_stepOperatorTitle || "Pilih Operator");
@@ -609,10 +685,6 @@ function DashboardPageContent() {
   const serviceStepIndex = isServiceFirstServer ? 2 : requiresProviderBeforeService ? 4 : 3;
   const operatorStepIndex = requiresProviderBeforeService ? 3 : (isPricelistServer ? 5 : 4);
   const orderStepIndex = isPricelistServer ? 6 : 5;
-
-  const scrollToStep = useCallback((ref) => {
-    // Auto scroll disabled as per user request
-  }, []);
 
   const loadDashboard = useCallback(async () => {
     setLoading(true);
@@ -923,7 +995,17 @@ function DashboardPageContent() {
 
     async function loadProviders() {
       const needsProviderId = requiresProviderId;
+      // For otpinstan, operators require both country and service to be selected
       if (!selectedServerId || !selectedCountry || (needsProviderId && !selectedProviderId)) {
+        setProviders([]);
+        setSelectedProvider("");
+        setProviderLocked(false);
+        setProviderSearch("");
+        return;
+      }
+
+      // otpinstan requires service to be selected before fetching operators
+      if (isOtpinstanServer && !selectedServiceId) {
         setProviders([]);
         setSelectedProvider("");
         setProviderLocked(false);
@@ -942,6 +1024,13 @@ function DashboardPageContent() {
         } else {
           query.set("countryId", String(selectedCountry.id));
         }
+        // otpinstan needs service type to fetch correct operators
+        if (isOtpinstanServer && selectedServiceId) {
+          // serviceId format is "countryId:serviceType" e.g. "6:wa"
+          const serviceTypeParts = String(selectedServiceId).split(":");
+          const serviceType = serviceTypeParts.length > 1 ? serviceTypeParts[1] : selectedServiceId;
+          query.set("service", serviceType);
+        }
         const response = await fetch(`/api/nokos/providers?${query.toString()}`, { cache: "no-store" });
         const data = (await parseJsonResponse(response)) || {};
 
@@ -952,6 +1041,15 @@ function DashboardPageContent() {
         if (!response.ok) {
           if (response.status === 401) {
             router.replace("/401", { scroll: false });
+            return;
+          }
+
+          // For otpinstan, gracefully fall back to "any" operator on non-auth errors
+          if (isOtpinstanServer) {
+            setProviders([
+              { operatorId: "any", providerId: "", name: "any", price: 0, count: 0 }
+            ]);
+            setSelectedProvider("");
             return;
           }
 
@@ -976,9 +1074,18 @@ function DashboardPageContent() {
               })
               .filter((item) => item.operatorId)
           : [];
-        setProviders(nextProviders);
+
+        // For otpinstan, ensure "any" operator is always present
+        const finalProviders = (() => {
+          if (!isOtpinstanServer) return nextProviders;
+          const hasAny = nextProviders.some((p) => p.operatorId === "any");
+          if (hasAny) return nextProviders;
+          return [{ operatorId: "any", providerId: "", name: "any", price: 0, count: 0 }, ...nextProviders];
+        })();
+
+        setProviders(finalProviders);
         setSelectedProvider((current) => {
-          if (current && nextProviders.some((item) => String(item.operatorId) === String(current))) {
+          if (current && finalProviders.some((item) => String(item.operatorId) === String(current))) {
             return current;
           }
 
@@ -1002,7 +1109,7 @@ function DashboardPageContent() {
     return () => {
       mounted = false;
     };
-  }, [requiresProviderId, router, selectedCountry, selectedProviderId, selectedServerId]);
+  }, [isOtpinstanServer, requiresProviderId, router, selectedCountry, selectedProviderId, selectedServiceId, selectedServerId]);
 
   async function handleLogout() {
     const confirm = await showConfirmAlert({
@@ -1510,7 +1617,7 @@ function DashboardPageContent() {
             <div className="kv-avatar kv-avatar-profile">
               {user?.avatarUrl ? (
                 <>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  { }
                   <img
                     src={user.avatarUrl}
                     alt={`Foto profil ${user?.name || "User"}`}
@@ -1544,17 +1651,19 @@ function DashboardPageContent() {
             </div>
             <div className="kv-greet">
               <span className="kv-time">{mounted && now ? formatHeaderTime(now, copy, locale) : (copy.dashboard_loadingDashboard || "Memuat dashboard...")}</span>
-              <span className="kv-username">
-                {loading ? (
-                  <SkeletonLoader width="120px" height="20px" borderRadius="4px" />
-                ) : (
-                  user?.name || copy.dashboard_userFallback || "User"
-                )}
-              </span>
+              <div className="d-flex align-items-center justify-content-between">
+                <span className="kv-username">
+                  {loading ? (
+                    <SkeletonLoader width="120px" height="20px" borderRadius="4px" />
+                  ) : (
+                    user?.name || copy.dashboard_userFallback || "User"
+                  )}
+                </span>
+                <BatteryIndicator />
+              </div>
             </div>
           </div>
           <div className="kv-actions d-flex align-items-center gap-1">
-            <NotificationIcon />
             <Link href="/" className="kv-icon-btn" aria-label={copy.nav_home || "Beranda"} scroll={false}>
               <i className="bi bi-house-door-fill" />
             </Link>
@@ -1965,7 +2074,7 @@ function DashboardPageContent() {
                         >
                           <div className="kv-service-select-chip-head">
                             {getRemoteImageUrl(service.image) ? (
-                              // eslint-disable-next-line @next/next/no-img-element
+                               
                               <img
                                 src={getRemoteImageUrl(service.image)}
                                 alt={service.serviceName}
@@ -1994,7 +2103,20 @@ function DashboardPageContent() {
                                 <small>{service.category || "-"}</small>
                               )}
                               {shouldShowServiceCatalogMeta ? (
-                                <small>Stok: {Math.max(0, Math.floor(Number(service?.stock) || 0))}</small>
+                                <div className="mt-1">
+                                  <div className="d-flex align-items-center justify-content-between mb-1">
+                                    <small className="m-0">Stok: {Math.max(0, Math.floor(Number(service?.count ?? service?.stock) || 0))}</small>
+                                  </div>
+                                  <div className="kv-stock-bar">
+                                    <div
+                                      className="kv-stock-fill"
+                                      style={{
+                                        width: `${Math.min(100, (Math.max(0, Number(service?.count ?? service?.stock ?? 0)) / 1000) * 100)}%`,
+                                        backgroundColor: Number(service?.count ?? service?.stock ?? 0) > 100 ? '#10b981' : '#f59e0b'
+                                      }}
+                                    />
+                                  </div>
+                                </div>
                               ) : null}
                             </div>
                           </div>
@@ -2111,6 +2233,15 @@ function DashboardPageContent() {
                                     Rate: {formatDecimal(country.rate, locale)}
                                   </span>
                                 )}
+                              </div>
+                              <div className="kv-stock-bar mt-1" style={{ maxWidth: "150px" }}>
+                                <div 
+                                  className="kv-stock-fill" 
+                                  style={{ 
+                                    width: `${Math.min(100, (Math.max(0, Number(country?.stockTotal || 0)) / 1000) * 100)}%`,
+                                    backgroundColor: Number(country?.stockTotal || 0) > 100 ? '#10b981' : '#f59e0b'
+                                  }} 
+                                />
                               </div>
                             </div>
                           </div>
@@ -2248,7 +2379,7 @@ function DashboardPageContent() {
                                           >
                                             <div className="kv-service-select-chip-head">
                                               {getRemoteImageUrl(service.image) ? (
-                                                // eslint-disable-next-line @next/next/no-img-element
+                                                 
                                                 <img
                                                   src={getRemoteImageUrl(service.image)}
                                                   alt={service.serviceName}
@@ -2367,7 +2498,7 @@ function DashboardPageContent() {
                                                 onClick={() => updateProvider(provider.operatorId)}
                                               >
                                                 {providerImage ? (
-                                                  // eslint-disable-next-line @next/next/no-img-element
+                                                   
                                                   <img
                                                     src={providerImage}
                                                     alt={providerName}
@@ -2474,7 +2605,7 @@ function DashboardPageContent() {
                                               >
                                                 <div className="kv-service-select-chip-head">
                                                   {getRemoteImageUrl(service.image) ? (
-                                                    // eslint-disable-next-line @next/next/no-img-element
+                                                     
                                                     <img
                                                       src={getRemoteImageUrl(service.image)}
                                                       alt={service.serviceName}

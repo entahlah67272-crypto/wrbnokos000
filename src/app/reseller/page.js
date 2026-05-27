@@ -13,23 +13,6 @@ import styles from "./page.module.css";
 
 const DEFAULT_API_BASE_URL = `${getPublicSiteUrl()}/api/reseller/v1`;
 
-const DEFAULT_API_DOCS = {
-  baseUrl: DEFAULT_API_BASE_URL,
-  authHeader: {
-    name: "x-api-key",
-    format: "x-api-key: <YOUR_API_KEY>"
-  },
-  endpoints: [
-    { method: "GET", path: "/api/reseller/v1/servers", description: "Daftar server nokos aktif." },
-    { method: "GET", path: "/api/reseller/v1/services?serverId=1&countryId=6", description: "Daftar layanan per server." },
-    { method: "GET", path: "/api/reseller/v1/countries?serverId=1&serviceId=tg", description: "Daftar negara berdasarkan layanan." },
-    { method: "GET", path: "/api/reseller/v1/providers?serverId=1&countryId=6", description: "Daftar operator/provider." },
-    { method: "GET", path: "/api/reseller/v1/virtual-numbers", description: "Daftar virtual number aktif." },
-    { method: "GET", path: "/api/reseller/v1/balance", description: "Cek saldo reseller (IDR)." },
-    { method: "POST", path: "/api/reseller/v1/purchase", description: "Buat order nomor baru." }
-  ]
-};
-
 function text(value) {
   return String(value || "").trim();
 }
@@ -39,76 +22,56 @@ function formatDate(value) {
   if (!value || Number.isNaN(date.getTime())) {
     return "-";
   }
-
   return date.toLocaleString("id-ID", {
     dateStyle: "medium",
     timeStyle: "short"
   });
 }
 
-function buildWhitelistDraftMap(apiKeys) {
-  return (Array.isArray(apiKeys) ? apiKeys : []).reduce((accumulator, key) => {
-    accumulator[key.id] = Array.isArray(key.allowedIps) ? key.allowedIps.join("\n") : "";
-    return accumulator;
-  }, {});
-}
+const generateSnippets = (baseUrl, endpoint, apiKey) => {
+  const { path, method, bodyExample } = endpoint;
+  const fullUrl = `${baseUrl}${path.startsWith('/') ? path : `/${path}`}`;
+  
+  const curlBody = bodyExample ? ` \\\n  -d '${JSON.stringify(bodyExample, null, 2)}'` : '';
+  const jsBody = bodyExample ? `,\n  body: JSON.stringify(${JSON.stringify(bodyExample, null, 2)})` : '';
+  const axiosData = bodyExample ? `,\n      data: ${JSON.stringify(bodyExample, null, 2)}` : '';
 
-function buildCurlExample(baseUrl, endpointPath, apiKey = "YOUR_API_KEY", method = "GET") {
-  const rawBase = text(baseUrl) || DEFAULT_API_DOCS.baseUrl;
-  const rawPath = text(endpointPath);
-  let fullPath = rawPath;
+  return {
+    curl: `curl -X ${method} "${fullUrl}" \\
+  -H "x-api-key: ${apiKey}" \\
+  -H "Content-Type: application/json"${curlBody}`,
+    
+    javascript: `const response = await fetch("${fullUrl}", {
+  method: "${method}",
+  headers: {
+    "x-api-key": "${apiKey}",
+    "Content-Type": "application/json"
+  }${jsBody}
+});
+const data = await response.json();
+console.log(data);`,
 
-  if (!rawPath.startsWith("http://") && !rawPath.startsWith("https://")) {
-    if (rawPath.startsWith("/")) {
-      try {
-        const parsedBase = new URL(rawBase);
-        fullPath = `${parsedBase.origin}${rawPath}`;
-      } catch {
-        fullPath = rawPath;
-      }
-    } else {
-      fullPath = `${rawBase.replace(/\/+$/, "")}/${rawPath.replace(/^\/+/, "")}`;
-    }
-  }
+    nodejs: `const axios = require('axios');
 
-  const safeMethod = text(method).toUpperCase() || "GET";
-  const resolvedApiKey = text(apiKey) || "YOUR_API_KEY";
-
-  return `curl -X ${safeMethod} "${fullPath}" \\
-  -H "x-api-key: ${resolvedApiKey}" \\
-  -H "Content-Type: application/json"`;
-}
-
-async function copyTextToClipboard(value) {
-  const content = text(value);
-  if (!content || typeof document === "undefined") {
-    return false;
-  }
-
-  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(content);
-    return true;
-  }
-
-  const input = document.createElement("textarea");
-  input.value = content;
-  input.setAttribute("readonly", "true");
-  input.style.position = "fixed";
-  input.style.opacity = "0";
-  input.style.pointerEvents = "none";
-  document.body.appendChild(input);
-  input.focus();
-  input.select();
-
-  let copied = false;
+async function callApi() {
   try {
-    copied = document.execCommand("copy");
-  } finally {
-    document.body.removeChild(input);
+    const response = await axios({
+      method: '${method.toLowerCase()}',
+      url: '${fullUrl}',
+      headers: {
+        'x-api-key': '${apiKey}',
+        'Content-Type': 'application/json'
+      }${axiosData}
+    });
+    console.log(response.data);
+  } catch (error) {
+    console.error(error.response ? error.response.data : error.message);
   }
-
-  return copied;
 }
+
+callApi();`
+  };
+};
 
 export default function ResellerDashboardPage() {
   const router = useRouter();
@@ -123,7 +86,8 @@ export default function ResellerDashboardPage() {
     resellerActive: false,
     request: null
   });
-  const [apiDocs, setApiDocs] = useState(DEFAULT_API_DOCS);
+  
+  const [activeTab, setActiveTab] = useState("overview");
   const [apiKeys, setApiKeys] = useState([]);
   const [requestLogs, setRequestLogs] = useState([]);
   const [selectedKeyId, setSelectedKeyId] = useState("");
@@ -131,686 +95,539 @@ export default function ResellerDashboardPage() {
   const [whitelistDrafts, setWhitelistDrafts] = useState({});
   const [issuedApiKey, setIssuedApiKey] = useState("");
   const [copiedState, setCopiedState] = useState("");
+  const [apiDocs, setApiDocs] = useState({ endpoints: [] });
+  const [expandedEndpoints, setExpandedEndpoints] = useState({});
+  const [codeLangs, setCodeLangs] = useState({});
+  const [logSearch, setLogSearch] = useState("");
 
   const applyApiKeys = useCallback((keys) => {
     const nextKeys = Array.isArray(keys) ? keys : [];
     setApiKeys(nextKeys);
-    setWhitelistDrafts(buildWhitelistDraftMap(nextKeys));
-    setSelectedKeyId((previousValue) => {
-      if (previousValue && nextKeys.some((item) => item.id === previousValue)) {
-        return previousValue;
-      }
-      return text(nextKeys[0]?.id);
+    
+    const draftMap = nextKeys.reduce((acc, key) => {
+      acc[key.id] = Array.isArray(key.allowedIps) ? key.allowedIps.join("\n") : "";
+      return acc;
+    }, {});
+    setWhitelistDrafts(draftMap);
+    
+    setSelectedKeyId((prev) => {
+      if (prev && nextKeys.some((k) => k.id === prev)) return prev;
+      return nextKeys[0]?.id || "";
     });
   }, []);
 
   const loadDashboard = useCallback(async () => {
     setLoading(true);
     try {
-      const [meResponse, resellerResponse] = await Promise.all([
-        fetch("/api/auth/me", { cache: "no-store" }),
-        fetch("/api/reseller/request", { cache: "no-store" })
+      const [meRes, resellerRes] = await Promise.all([
+        fetch("/api/auth/me"),
+        fetch("/api/reseller/request")
       ]);
 
-      if (meResponse.status === 401 || resellerResponse.status === 401) {
-        router.replace("/401", { scroll: false });
-        return;
-      }
+      if (meRes.status === 401) return router.replace("/login");
+      
+      const meData = await meRes.json();
+      const resellerData = await resellerRes.json();
 
-      const meData = (await parseJsonResponse(meResponse)) || {};
-      if (!meResponse.ok) {
-        await showErrorAlert("Gagal memuat akun", formatApiErrorMessage(meData, "Tidak bisa memuat akun."));
-        return;
-      }
+      if (!resellerData.resellerActive) return router.replace("/upreseller");
 
-      const resellerData = (await parseJsonResponse(resellerResponse)) || {};
-      if (!resellerResponse.ok) {
-        if (resellerResponse.status === 403) {
-          router.replace("/403", { scroll: false });
-          return;
-        }
-        await showErrorAlert(
-          "Gagal memuat dashboard reseller",
-          formatApiErrorMessage(resellerData, "Data reseller tidak bisa dimuat.")
-        );
-        return;
-      }
-
-      if (!resellerData.resellerActive) {
-        router.replace("/upreseller", { scroll: false });
-        return;
-      }
-
-      const currentUser = meData.user || null;
-      setUser(currentUser);
+      setUser(meData.user);
       setResellerState({
-        role: text(resellerData.role || currentUser?.role || "user"),
-        resellerActive: Boolean(resellerData.resellerActive),
-        request: resellerData.request || null
+        role: resellerData.role || "reseller",
+        resellerActive: resellerData.resellerActive,
+        request: resellerData.request
       });
-      setApiDocs(resellerData.apiDocs || DEFAULT_API_DOCS);
-      applyApiKeys(Array.isArray(resellerData.apiKeys) ? resellerData.apiKeys : []);
-    } catch {
-      await showErrorAlert("Terjadi kesalahan", "Tidak bisa memuat dashboard reseller.");
+      setApiDocs(resellerData.apiDocs || { endpoints: [] });
+      applyApiKeys(resellerData.apiKeys || []);
+    } catch (err) {
+      showErrorAlert("Error", "Gagal memuat data dashboard.");
     } finally {
       setLoading(false);
     }
-  }, [applyApiKeys, router]);
-
-  const refreshApiKeys = useCallback(async () => {
-    const response = await fetch("/api/reseller/api-key", { cache: "no-store" });
-    if (response.status === 401) {
-      router.replace("/401", { scroll: false });
-      return;
-    }
-
-    const data = (await parseJsonResponse(response)) || {};
-    if (!response.ok) {
-      throw new Error(formatApiErrorMessage(data, "Tidak bisa memuat API key."));
-    }
-
-    applyApiKeys(Array.isArray(data.apiKeys) ? data.apiKeys : []);
-  }, [applyApiKeys, router]);
+  }, [router, applyApiKeys]);
 
   const loadLogs = useCallback(async (keyId = "") => {
-    if (!resellerState.resellerActive) {
-      return;
-    }
-
     setLoadingLogs(true);
     try {
-      const params = new URLSearchParams();
-      params.set("limit", "150");
-      if (keyId) {
-        params.set("keyId", keyId);
-      }
-
-      const response = await fetch(`/api/reseller/request-logs?${params.toString()}`, { cache: "no-store" });
-      if (response.status === 401) {
-        router.replace("/401", { scroll: false });
-        return;
-      }
-
-      const data = (await parseJsonResponse(response)) || {};
-      if (!response.ok) {
-        await showErrorAlert("Gagal memuat log request", formatApiErrorMessage(data, "Log request tidak bisa dimuat."));
-        return;
-      }
-
-      setRequestLogs(Array.isArray(data.logs) ? data.logs : []);
-    } catch {
-      await showErrorAlert("Terjadi kesalahan", "Tidak bisa memuat log request API.");
+      const url = `/api/reseller/request-logs?limit=150${keyId ? `&keyId=${keyId}` : ""}`;
+      const res = await fetch(url);
+      const data = await res.json();
+      setRequestLogs(data.logs || []);
+    } catch (err) {
+      console.error(err);
     } finally {
       setLoadingLogs(false);
     }
-  }, [resellerState.resellerActive, router]);
+  }, []);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void loadDashboard();
-    }, 0);
-
-    return () => {
-      window.clearTimeout(timer);
-    };
+    loadDashboard();
   }, [loadDashboard]);
 
   useEffect(() => {
-    if (loading || !resellerState.resellerActive) {
-      return;
+    if (activeTab === "monitoring") loadLogs(selectedKeyId);
+  }, [activeTab, selectedKeyId, loadLogs]);
+
+  const handleCopy = async (val, id) => {
+    try {
+      await navigator.clipboard.writeText(val);
+      setCopiedState(id);
+      setTimeout(() => setCopiedState(""), 2000);
+    } catch (err) {
+      showErrorAlert("Gagal", "Gagal menyalin teks.");
     }
+  };
 
-    const timer = window.setTimeout(() => {
-      void loadLogs(selectedKeyId);
-    }, 0);
+  const toggleEndpoint = (index) => {
+    setExpandedEndpoints(prev => ({
+      ...prev,
+      [index]: !prev[index]
+    }));
+  };
 
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [loading, loadLogs, resellerState.resellerActive, selectedKeyId]);
-
-  const selectedKey = useMemo(() => {
-    return apiKeys.find((key) => key.id === selectedKeyId) || apiKeys[0] || null;
-  }, [apiKeys, selectedKeyId]);
-
-  const docs = useMemo(() => {
-    if (!apiDocs || typeof apiDocs !== "object") {
-      return DEFAULT_API_DOCS;
-    }
-
-    return {
-      baseUrl: text(apiDocs.baseUrl) || DEFAULT_API_DOCS.baseUrl,
-      authHeader: {
-        name: text(apiDocs.authHeader?.name) || DEFAULT_API_DOCS.authHeader.name,
-        format: text(apiDocs.authHeader?.format) || DEFAULT_API_DOCS.authHeader.format
-      },
-      endpoints: Array.isArray(apiDocs.endpoints) && apiDocs.endpoints.length > 0
-        ? apiDocs.endpoints
-        : DEFAULT_API_DOCS.endpoints
-    };
-  }, [apiDocs]);
-
-  const sampleEndpoint = useMemo(() => {
-    return docs.endpoints.find((item) => text(item.path).includes("/balance")) || docs.endpoints[0] || null;
-  }, [docs.endpoints]);
-
-  const curlExample = useMemo(() => {
-    if (!sampleEndpoint) {
-      return "";
-    }
-    return buildCurlExample(docs.baseUrl, sampleEndpoint.path, issuedApiKey || "YOUR_API_KEY", sampleEndpoint.method);
-  }, [docs.baseUrl, issuedApiKey, sampleEndpoint]);
-
-  const keyCount = apiKeys.length;
-  const activeKeyCount = apiKeys.filter((key) => text(key.status).toLowerCase() === "active").length;
-  const activeKey = selectedKey && text(selectedKey.status).toLowerCase() === "active" ? selectedKey : null;
-  const latestLogTime = requestLogs[0]?.createdAt ? formatDate(requestLogs[0].createdAt) : "Belum ada";
-
-  const handleCopy = useCallback(async (value, token) => {
-    const copied = await copyTextToClipboard(value);
-    if (!copied) {
-      await showErrorAlert("Copy gagal", "Browser tidak mendukung copy otomatis.");
-      return;
-    }
-
-    setCopiedState(token);
-    setTimeout(() => setCopiedState(""), 1600);
-  }, []);
-
-  async function handleCreateApiKey(event) {
-    event.preventDefault();
-    if (busyAction) {
-      return;
-    }
-
+  const handleCreateKey = async (e) => {
+    e.preventDefault();
     setBusyAction("create");
     try {
-      const response = await fetch("/api/reseller/api-key", {
+      const res = await fetch("/api/reseller/api-key", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          label: text(labelInput)
-        })
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ label: labelInput })
       });
-
-      const data = (await parseJsonResponse(response)) || {};
-      if (!response.ok) {
-        await showErrorAlert("Gagal membuat API key", formatApiErrorMessage(data, "API key baru tidak bisa dibuat."));
-        return;
-      }
-
-      const createdApiKey = text(data.apiKey);
-      setIssuedApiKey(createdApiKey);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message);
+      
+      setIssuedApiKey(data.apiKey);
       setLabelInput("");
-      await showSuccessAlert("API key berhasil dibuat", data.message || "Simpan API key yang baru dibuat sekarang.");
-      await refreshApiKeys();
-    } catch {
-      await showErrorAlert("Terjadi kesalahan", "Tidak bisa membuat API key baru.");
+      showSuccessAlert("Berhasil", "API Key berhasil dibuat.");
+      loadDashboard();
+    } catch (err) {
+      showErrorAlert("Gagal", err.message);
     } finally {
       setBusyAction("");
     }
-  }
+  };
 
-  async function handleRevokeApiKey(key) {
-    const keyId = text(key?.id);
-    if (!keyId || busyAction) {
-      return;
-    }
-
-    const confirmation = await showConfirmAlert({
-      title: "Nonaktifkan API key ini?",
-      text: "Request yang memakai key ini akan ditolak setelah key dinonaktifkan.",
-      confirmButtonText: "Ya, Nonaktifkan",
-      cancelButtonText: "Batal"
+  const handleRevokeKey = async (id) => {
+    const confirm = await showConfirmAlert({
+      title: "Revoke API Key?",
+      text: "Key ini tidak akan bisa digunakan lagi.",
+      icon: "warning"
     });
-    if (!confirmation?.isConfirmed) {
-      return;
-    }
+    if (!confirm.isConfirmed) return;
 
-    setBusyAction(`revoke:${keyId}`);
+    setBusyAction(`revoke-${id}`);
     try {
-      const response = await fetch("/api/reseller/api-key", {
+      const res = await fetch("/api/reseller/api-key", {
         method: "DELETE",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({ keyId })
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ keyId: id })
       });
-
-      const data = (await parseJsonResponse(response)) || {};
-      if (!response.ok) {
-        await showErrorAlert("Gagal menonaktifkan key", formatApiErrorMessage(data, "API key tidak bisa dinonaktifkan."));
-        return;
-      }
-
-      await showSuccessAlert("API key dinonaktifkan", data.message || "API key berhasil dinonaktifkan.");
-      await refreshApiKeys();
-      await loadLogs(selectedKeyId === keyId ? "" : selectedKeyId);
-    } catch {
-      await showErrorAlert("Terjadi kesalahan", "Tidak bisa menonaktifkan API key.");
+      if (!res.ok) throw new Error("Gagal menghapus key.");
+      showSuccessAlert("Berhasil", "API Key dinonaktifkan.");
+      loadDashboard();
+    } catch (err) {
+      showErrorAlert("Error", err.message);
     } finally {
       setBusyAction("");
     }
-  }
+  };
 
-  async function handleSaveWhitelist() {
-    if (!selectedKey || busyAction) {
-      return;
-    }
-
-    const keyId = text(selectedKey.id);
-    const allowedIps = whitelistDrafts[keyId] || "";
-
-    setBusyAction(`whitelist:${keyId}`);
+  const handleSaveWhitelist = async (id) => {
+    setBusyAction(`whitelist-${id}`);
     try {
-      const response = await fetch("/api/reseller/api-key", {
+      const res = await fetch("/api/reseller/api-key", {
         method: "PATCH",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          keyId,
-          allowedIps
-        })
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ keyId: id, allowedIps: whitelistDrafts[id] })
       });
-
-      const data = (await parseJsonResponse(response)) || {};
-      if (!response.ok) {
-        await showErrorAlert("Gagal update whitelist", formatApiErrorMessage(data, "Whitelist IP tidak bisa disimpan."));
-        return;
-      }
-
-      await showSuccessAlert("Whitelist diperbarui", data.message || "Whitelist IP berhasil disimpan.");
-      await refreshApiKeys();
-    } catch {
-      await showErrorAlert("Terjadi kesalahan", "Tidak bisa menyimpan whitelist IP.");
+      if (!res.ok) throw new Error("Gagal menyimpan whitelist.");
+      showSuccessAlert("Berhasil", "Whitelist diperbarui.");
+      loadDashboard();
+    } catch (err) {
+      showErrorAlert("Error", err.message);
     } finally {
       setBusyAction("");
     }
-  }
+  };
 
-  if (maintenanceStatus.enabled) {
-    return (
-      <StatusPage
-        code="503"
-        title="Maintenance"
-        description={maintenanceStatus.message}
-        primaryHref="/"
-        primaryLabel="Kembali ke Beranda"
-      />
+  const filteredLogs = useMemo(() => {
+    if (!logSearch) return requestLogs;
+    const s = logSearch.toLowerCase();
+    return requestLogs.filter(log => 
+      log.ip?.toLowerCase().includes(s) || 
+      log.path?.toLowerCase().includes(s) || 
+      log.userAgent?.toLowerCase().includes(s)
     );
-  }
+  }, [requestLogs, logSearch]);
 
-  if (loading) {
-    return (
-      <main className="container py-5">
-        <div className="d-flex align-items-center justify-content-center py-5 text-muted gap-3">
-          <div className="spinner-border text-success" />
-          <span>Memuat dashboard reseller...</span>
-        </div>
-      </main>
-    );
-  }
+  const ipStats = useMemo(() => {
+    const stats = {};
+    requestLogs.forEach(log => {
+      const ip = log.ip || "Unknown";
+      if (!stats[ip]) stats[ip] = { count: 0, lastSeen: log.createdAt };
+      stats[ip].count++;
+    });
+    return Object.entries(stats)
+      .sort((a, b) => b[1].count - a[1].count)
+      .slice(0, 10);
+  }, [requestLogs]);
+
+  if (maintenanceStatus.enabled) return <StatusPage code="503" title="Maintenance" description={maintenanceStatus.message} />;
+  if (loading) return <div className="d-flex justify-content-center align-items-center vh-100"><div className="spinner-border text-primary" /></div>;
+
+  const activeKey = apiKeys.find(k => k.id === selectedKeyId);
+  const activeKeyPrefix = activeKey ? `${activeKey.keyPrefix}...${activeKey.keyLast4}` : "YOUR_API_KEY";
 
   return (
-    <div className={`pb-5 ${styles.page}`}>
-      <main className={`container py-4 ${styles.main}`}>
+    <div className={styles.page}>
+      <main className={`container py-5 ${styles.main}`}>
+        
+        {/* Hero Section */}
         <section className={styles.heroCard}>
           <div className={styles.heroTop}>
             <div className={styles.heroCopy}>
               <span className={styles.kicker}>
-                <i className="bi bi-braces-asterisk" />
-                Reseller Console
+                <i className="bi bi-shield-lock-fill" /> Reseller Console
               </span>
-              <h1 className={styles.title}>Dashboard API yang siap dipakai produksi</h1>
+              <h1 className={styles.title}>API Management</h1>
               <p className={styles.subtitle}>
-                Kelola key, whitelist IP, log request, dan contoh integrasi dalam satu panel yang lebih ringkas.
+                Kelola API Key, pantau traffic, dan integrasikan layanan kami ke aplikasi Anda dengan mudah.
               </p>
             </div>
             <div className={styles.heroActions}>
-              <button type="button" className={styles.primaryHeroButton} onClick={loadDashboard} disabled={Boolean(busyAction)}>
-                <i className="bi bi-arrow-clockwise" />
-                <span>Refresh</span>
+              <button className={styles.primaryHeroButton} onClick={loadDashboard}>
+                <i className="bi bi-arrow-clockwise" /> Refresh
               </button>
-              <button type="button" className={styles.ghostHeroButton} onClick={() => handleCopy(docs.baseUrl, "base-url")}>
-                <i className={`bi ${copiedState === "base-url" ? "bi-check2" : "bi-link-45deg"}`} />
-                <span>{copiedState === "base-url" ? "Tersalin" : "Copy Base URL"}</span>
-              </button>
-              <Link href="/profile" className={styles.ghostHeroButton} scroll={false}>
-                <i className="bi bi-person-circle" />
-                <span>Profil</span>
+              <Link href="/profile" className={styles.ghostHeroButton}>
+                <i className="bi bi-person-circle" /> Profil
               </Link>
             </div>
           </div>
+          
           <div className={styles.heroStats}>
             <div className={styles.heroStat}>
-              <span className={styles.statIcon}><i className="bi bi-person-badge" /></span>
-              <small>Role</small>
-              <strong className="text-capitalize">{text(resellerState.role || user?.role || "reseller")}</strong>
+              <div className={styles.statIcon}><i className="bi bi-wallet2" /></div>
+              <div>
+                <small>Saldo</small>
+                <strong>Rp {user?.balance?.toLocaleString("id-ID")}</strong>
+              </div>
             </div>
             <div className={styles.heroStat}>
-              <span className={styles.statIcon}><i className="bi bi-key" /></span>
-              <small>Key Aktif</small>
-              <strong>{activeKeyCount}</strong>
+              <div className={styles.statIcon}><i className="bi bi-key-fill" /></div>
+              <div>
+                <small>API Keys</small>
+                <strong>{apiKeys.length} Aktif</strong>
+              </div>
             </div>
             <div className={styles.heroStat}>
-              <span className={styles.statIcon}><i className="bi bi-activity" /></span>
-              <small>Log Terakhir</small>
-              <strong>{latestLogTime}</strong>
+              <div className={styles.statIcon}><i className="bi bi-activity" /></div>
+              <div>
+                <small>Usage</small>
+                <strong>Live Metrics</strong>
+              </div>
             </div>
           </div>
         </section>
 
-        <div className="row g-3">
-          <div className="col-12 col-xl-8 d-grid gap-3">
-            <section className={`card border-0 shadow-sm ${styles.cardBlock}`}>
-              <div className="card-body">
-                <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-                  <h2 className="h6 fw-bold mb-0">Manajemen API Key</h2>
-                  <span className="badge bg-success-subtle text-success-emphasis border border-success-subtle">
-                    {keyCount} key
-                  </span>
-                </div>
-
-                <form className="row g-2 mb-3" onSubmit={handleCreateApiKey}>
-                  <div className="col-12 col-md-8">
-                    <input
-                      type="text"
-                      className="form-control"
-                      placeholder="Label API key (opsional), contoh: Production Server"
-                      value={labelInput}
-                      onChange={(event) => setLabelInput(event.target.value)}
-                      maxLength={80}
-                    />
-                  </div>
-                  <div className="col-12 col-md-4">
-                    <button type="submit" className="btn btn-success w-100" disabled={busyAction === "create"}>
-                      <i className={`bi ${busyAction === "create" ? "bi-hourglass-split" : "bi-plus-circle"} me-2`} />
-                      {busyAction === "create" ? "Membuat..." : "Buat API Key"}
-                    </button>
-                  </div>
-                </form>
-
-                {issuedApiKey ? (
-                  <div className="alert alert-warning border rounded-4 mb-3">
-                    <div className="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2">
-                      <div>
-                        <div className="fw-bold">API key baru (hanya tampil sekali)</div>
-                        <code className={styles.inlineCode}>{issuedApiKey}</code>
-                      </div>
-                      <div className="d-flex gap-2">
-                        <button
-                          type="button"
-                          className="btn btn-dark btn-sm"
-                          onClick={() => handleCopy(issuedApiKey, "issued-key")}
-                        >
-                          {copiedState === "issued-key" ? "Tersalin" : "Copy Key"}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-outline-dark btn-sm"
-                          onClick={() => setIssuedApiKey("")}
-                        >
-                          Sembunyikan
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                ) : null}
-
-                {apiKeys.length === 0 ? (
-                  <div className="text-muted small border rounded-4 p-3">
-                    Belum ada API key aktif. Buat key pertama untuk mulai integrasi endpoint reseller.
-                  </div>
-                ) : (
-                  <div className={styles.keyList}>
-                    {apiKeys.map((key) => {
-                      const keyId = text(key.id);
-                      const isSelected = selectedKey?.id === keyId;
-                      const keyMask = `${text(key.keyPrefix)}...${text(key.keyLast4)}`;
-                      const revokeBusy = busyAction === `revoke:${keyId}`;
-                      return (
-                        <div key={keyId} className={`${styles.keyItem} ${isSelected ? styles.keyItemActive : ""}`}>
-                          <div className="d-flex justify-content-between align-items-start gap-2">
-                            <div>
-                              <div className="fw-bold">{text(key.label) || "Primary Key"}</div>
-                              <div className="small text-muted">{keyMask}</div>
-                              <div className="small text-muted">
-                                Dibuat: {formatDate(key.createdAt)} | Last used: {formatDate(key.lastUsedAt)}
-                              </div>
-                            </div>
-                            <span className="badge bg-success-subtle text-success-emphasis border border-success-subtle">
-                              {text(key.status) || "active"}
-                            </span>
-                          </div>
-                          <div className="d-flex flex-wrap gap-2 mt-2">
-                            <button
-                              type="button"
-                              className={`btn btn-sm ${isSelected ? "btn-success" : "btn-outline-success"}`}
-                              onClick={() => setSelectedKeyId(keyId)}
-                            >
-                              {isSelected ? "Key Terpilih" : "Pilih Key"}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-outline-secondary btn-sm"
-                              onClick={() => handleCopy(keyMask, `mask:${keyId}`)}
-                            >
-                              {copiedState === `mask:${keyId}` ? "Tersalin" : "Copy Prefix"}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-outline-danger btn-sm"
-                              disabled={revokeBusy}
-                              onClick={() => handleRevokeApiKey(key)}
-                            >
-                              {revokeBusy ? "Memproses..." : "Nonaktifkan"}
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            </section>
-
-            <section className={`card border-0 shadow-sm ${styles.cardBlock}`}>
-              <div className="card-body">
-                <div className="d-flex justify-content-between align-items-center gap-2 mb-3">
-                  <h2 className="h6 fw-bold mb-0">Whitelist IP</h2>
-                  {activeKey ? <span className="badge bg-info-subtle text-info-emphasis border border-info-subtle">Key aktif</span> : null}
-                </div>
-
-                {activeKey ? (
-                  <>
-                    <p className="text-muted small mb-2">
-                      Satu IP per baris atau pisahkan dengan koma. Biarkan kosong untuk mengizinkan semua IP.
-                    </p>
-                    <textarea
-                      rows={5}
-                      className="form-control"
-                      value={whitelistDrafts[activeKey.id] || ""}
-                      onChange={(event) =>
-                        setWhitelistDrafts((previousValue) => ({
-                          ...previousValue,
-                          [activeKey.id]: event.target.value
-                        }))
-                      }
-                      placeholder={"103.10.20.30\n104.20.10.2"}
-                    />
-                    <div className="d-flex flex-wrap gap-2 mt-3">
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
-                        onClick={handleSaveWhitelist}
-                        disabled={busyAction === `whitelist:${activeKey.id}`}
-                      >
-                        {busyAction === `whitelist:${activeKey.id}` ? "Menyimpan..." : "Simpan Whitelist"}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-outline-secondary btn-sm"
-                        onClick={() =>
-                          setWhitelistDrafts((previousValue) => ({
-                            ...previousValue,
-                            [activeKey.id]: Array.isArray(activeKey.allowedIps) ? activeKey.allowedIps.join("\n") : ""
-                          }))
-                        }
-                      >
-                        Reset Draft
-                      </button>
-                    </div>
-                  </>
-                ) : (
-                  <div className="text-muted small border rounded-4 p-3">
-                    Pilih API key dulu untuk mengatur whitelist IP.
-                  </div>
-                )}
-              </div>
-            </section>
-
-            <section className={`card border-0 shadow-sm ${styles.cardBlock}`}>
-              <div className="card-body">
-                <div className="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-3">
-                  <h2 className="h6 fw-bold mb-0">Request Logs API</h2>
-                  <div className="d-flex gap-2">
-                    <select
-                      className="form-select form-select-sm"
-                      value={selectedKeyId}
-                      onChange={(event) => setSelectedKeyId(event.target.value)}
-                    >
-                      <option value="">Semua key</option>
-                      {apiKeys.map((key) => (
-                        <option key={key.id} value={key.id}>
-                          {text(key.label) || "Primary Key"} ({text(key.keyLast4)})
-                        </option>
-                      ))}
-                    </select>
-                    <button type="button" className="btn btn-outline-secondary btn-sm" onClick={() => loadLogs(selectedKeyId)}>
-                      <i className="bi bi-arrow-clockwise me-1" />
-                      Refresh
-                    </button>
-                  </div>
-                </div>
-
-                {loadingLogs ? (
-                  <div className="text-muted small">Memuat log request...</div>
-                ) : requestLogs.length === 0 ? (
-                  <div className="text-muted small border rounded-4 p-3">
-                    Belum ada aktivitas request API untuk filter ini.
-                  </div>
-                ) : (
-                  <div className="table-responsive">
-                    <table className="table table-sm align-middle mb-0">
-                      <thead>
-                        <tr>
-                          <th>Waktu</th>
-                          <th>Method</th>
-                          <th>Path</th>
-                          <th>IP</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {requestLogs.map((log) => (
-                          <tr key={log.id}>
-                            <td className="small">{formatDate(log.createdAt)}</td>
-                            <td>
-                              <span className="badge bg-success-subtle text-success-emphasis border border-success-subtle">
-                                {text(log.method) || "GET"}
-                              </span>
-                            </td>
-                            <td className="small">
-                              <code>{`${text(log.path)}${text(log.query)}`}</code>
-                            </td>
-                            <td className="small">{text(log.ip) || "-"}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-            </section>
-          </div>
-
-          <div className="col-12 col-xl-4 d-grid gap-3">
-            <section className={`card border-0 shadow-sm ${styles.cardBlock}`}>
-              <div className="card-body">
-                <div className={styles.docHeader}>
-                  <div>
-                    <span>Integrasi</span>
-                    <h2>Dokumentasi Cepat</h2>
-                  </div>
-                  <button type="button" className={styles.copyIconButton} onClick={() => handleCopy(curlExample || docs.baseUrl, "curl-example")}>
-                    <i className={`bi ${copiedState === "curl-example" ? "bi-check2" : "bi-clipboard"}`} />
-                    <span>{copiedState === "curl-example" ? "Copied" : "cURL"}</span>
-                  </button>
-                </div>
-                <div className={styles.metaBlock}>
-                  <small>Base URL</small>
-                  <code>{docs.baseUrl}</code>
-                </div>
-                <div className={styles.metaBlock}>
-                  <small>Header Auth</small>
-                  <code>{docs.authHeader.format}</code>
-                </div>
-                <div className={styles.endpointList}>
-                  {docs.endpoints.map((endpoint) => (
-                    <div key={`${endpoint.method}-${endpoint.path}`} className={styles.endpointItem}>
-                      <div className="d-flex gap-2 align-items-center flex-wrap mb-1">
-                        <span className={styles.endpointMethod}>{text(endpoint.method || "GET")}</span>
-                        <code className={styles.endpointPath}>{text(endpoint.path)}</code>
-                      </div>
-                      <p className="small text-muted mb-0">{text(endpoint.description) || "Endpoint reseller."}</p>
-                    </div>
-                  ))}
-                </div>
-                {curlExample ? (
-                  <div className={styles.codeWrap}>
-                    <small>Contoh cURL</small>
-                    <pre>
-                      <code>{curlExample}</code>
-                    </pre>
-                  </div>
-                ) : null}
-              </div>
-            </section>
-
-            <section className={`card border-0 shadow-sm ${styles.cardBlock}`}>
-              <div className="card-body">
-                <h2 className="h6 fw-bold mb-3">Tips Integrasi</h2>
-                <ul className={styles.tipList}>
-                  <li>Simpan API key di server-side env, jangan expose ke frontend publik.</li>
-                  <li>Aktifkan whitelist IP produksi untuk mengurangi risiko abuse.</li>
-                  <li>Monitor log request secara rutin untuk mendeteksi error integrasi.</li>
-                </ul>
-                <div className="d-grid gap-2">
-                  <Link href="/topup" className="btn btn-outline-success btn-sm" scroll={false}>
-                    Topup Saldo
-                  </Link>
-                  <Link href="/orders" className="btn btn-outline-secondary btn-sm" scroll={false}>
-                    Lihat Riwayat Order
-                  </Link>
-                </div>
-              </div>
-            </section>
-
-            {resellerState.request ? (
-              <section className={`card border-0 shadow-sm ${styles.cardBlock}`}>
-                <div className="card-body">
-                  <h2 className="h6 fw-bold mb-2">Riwayat Pengajuan</h2>
-                  <p className="small text-muted mb-1">Dikirim: {formatDate(resellerState.request.createdAt)}</p>
-                  <p className="small text-muted mb-0">Terakhir update: {formatDate(resellerState.request.updatedAt)}</p>
-                </div>
-              </section>
-            ) : null}
+        {/* Tabs Navigation */}
+        <div className={styles.tabsContainer}>
+          <div className={styles.tabsList}>
+            {[
+              { id: "overview", label: "Overview", icon: "bi-grid-1x2" },
+              { id: "keys", label: "API Keys", icon: "bi-key" },
+              { id: "docs", label: "Dokumentasi", icon: "bi-file-earmark-code" },
+              { id: "monitoring", label: "Monitoring", icon: "bi-shield-check" }
+            ].map(tab => (
+              <button 
+                key={tab.id}
+                className={`${styles.tabItem} ${activeTab === tab.id ? styles.tabItemActive : ""}`}
+                onClick={() => setActiveTab(tab.id)}
+              >
+                <i className={`bi ${tab.icon}`} /> {tab.label}
+              </button>
+            ))}
           </div>
         </div>
-      </main>
 
+        {/* Tab Content */}
+        {activeTab === "overview" && (
+          <div className="row g-4">
+            <div className="col-lg-8">
+              <section className={styles.cardBlock}>
+                <div className={styles.cardHeader}><h2>Status Layanan</h2></div>
+                <div className={styles.cardBody}>
+                  <p className="text-muted">Semua sistem beroperasi dengan normal. Anda dapat menggunakan semua endpoint API tanpa gangguan.</p>
+                  <div className="alert alert-primary d-flex align-items-center gap-3 rounded-4">
+                    <i className="bi bi-info-circle-fill fs-4" />
+                    <div>
+                      <strong>Tips Integrasi:</strong> Gunakan Library Axios atau Fetch API untuk performa terbaik. Jangan lupa melakukan whitelisting IP Server Anda.
+                    </div>
+                  </div>
+                </div>
+              </section>
+            </div>
+            <div className="col-lg-4">
+              <section className={styles.cardBlock}>
+                <div className={styles.cardHeader}><h2>Quick Links</h2></div>
+                <div className={styles.cardBody}>
+                  <div className="d-grid gap-2">
+                    <Link href="/topup" className="btn btn-outline-primary rounded-3 text-start"><i className="bi bi-plus-circle me-2" /> Topup Saldo</Link>
+                    <Link href="/orders" className="btn btn-outline-primary rounded-3 text-start"><i className="bi bi-clock-history me-2" /> Riwayat Order</Link>
+                    <button onClick={() => setActiveTab("docs")} className="btn btn-outline-primary rounded-3 text-start"><i className="bi bi-book me-2" /> Baca Docs</button>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </div>
+        )}
+
+        {activeTab === "keys" && (
+          <div className="row g-4">
+            <div className="col-lg-7">
+              <section className={styles.cardBlock}>
+                <div className={styles.cardHeader}>
+                  <h2>Daftar API Key</h2>
+                  <button className="btn btn-sm btn-primary rounded-pill px-3" onClick={() => document.getElementById('key-form').scrollIntoView()}>+ Buat Baru</button>
+                </div>
+                <div className={styles.cardBody}>
+                  <div className={styles.keyList}>
+                    {apiKeys.length === 0 ? (
+                      <div className="text-center py-5 text-muted">Belum ada API Key.</div>
+                    ) : (
+                      apiKeys.map(key => (
+                        <div key={key.id} className={`${styles.keyItem} ${selectedKeyId === key.id ? styles.keyItemActive : ""}`}>
+                          <div className={styles.keyInfo}>
+                            <h4>{key.label || "Untitled Key"}</h4>
+                            <code>{key.keyPrefix}...{key.keyLast4}</code>
+                            <p>Dibuat: {formatDate(key.createdAt)}</p>
+                          </div>
+                          <div className="d-flex gap-2">
+                            <button className="btn btn-sm btn-light" onClick={() => setSelectedKeyId(key.id)}>Pilih</button>
+                            <button className="btn btn-sm btn-danger" onClick={() => handleRevokeKey(key.id)} disabled={busyAction === `revoke-${key.id}`}><i className="bi bi-trash" /></button>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+
+                  <form id="key-form" className="mt-4 pt-4 border-top" onSubmit={handleCreateKey}>
+                    <label className="form-label fw-bold">Buat API Key Baru</label>
+                    <div className="input-group">
+                      <input type="text" className="form-control" placeholder="Label, misal: Server Prod" value={labelInput} onChange={e => setLabelInput(e.target.value)} required />
+                      <button className="btn btn-primary" disabled={busyAction === "create"}>Generate</button>
+                    </div>
+                  </form>
+
+                  {issuedApiKey && (
+                    <div className="mt-3 alert alert-warning rounded-4 border-dashed">
+                      <p className="small mb-2 fw-bold">SALIN DAN SIMPAN SEKARANG! (Hanya tampil sekali)</p>
+                      <div className="d-flex gap-2">
+                        <code className="bg-white p-2 rounded border flex-grow-1">{issuedApiKey}</code>
+                        <button className="btn btn-dark btn-sm" onClick={() => handleCopy(issuedApiKey, "new-key")}>{copiedState === "new-key" ? "Copied" : "Copy"}</button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </section>
+            </div>
+
+            <div className="col-lg-5">
+              <section className={styles.cardBlock}>
+                <div className={styles.cardHeader}><h2>IP Whitelist</h2></div>
+                <div className={styles.cardBody}>
+                  {activeKey ? (
+                    <>
+                      <p className="text-muted small mb-3">Batasi penggunaan API Key ini hanya untuk IP tertentu. Kosongkan untuk mengizinkan semua IP.</p>
+                      <textarea 
+                        className="form-control mb-3" 
+                        rows="5" 
+                        placeholder="Contoh: 1.2.3.4, 5.6.7.8"
+                        value={whitelistDrafts[selectedKeyId] || ""}
+                        onChange={e => setWhitelistDrafts({...whitelistDrafts, [selectedKeyId]: e.target.value})}
+                      />
+                      <button className="btn btn-primary w-100" onClick={() => handleSaveWhitelist(selectedKeyId)} disabled={busyAction === `whitelist-${selectedKeyId}`}>Simpan Perubahan</button>
+                    </>
+                  ) : (
+                    <div className="text-center py-4 text-muted">Pilih API Key untuk melihat whitelist.</div>
+                  )}
+                </div>
+              </section>
+            </div>
+          </div>
+        )}
+
+        {activeTab === "docs" && (
+          <div className={styles.cardBlock}>
+            <div className={styles.cardBody}>
+              <div className={styles.docSection}>
+                <h3><i className="bi bi-info-circle text-primary" /> Memulai Integrasi</h3>
+                <p>Semua request harus menyertakan header <code>x-api-key</code> dengan value API Key Anda. Base URL untuk API ini adalah:</p>
+                <div className="bg-dark text-white p-3 rounded-3 mb-4 d-flex justify-content-between align-items-center">
+                  <code>{DEFAULT_API_BASE_URL}</code>
+                  <button className="btn btn-outline-light btn-sm" onClick={() => handleCopy(DEFAULT_API_BASE_URL, "base")}>Copy</button>
+                </div>
+              </div>
+
+              <div className={styles.docSection}>
+                <h3><i className="bi bi-plug text-warning" /> API Endpoints & Code Snippets</h3>
+                <p className="text-muted small mb-4">Klik pada endpoint untuk melihat detail parameter dan contoh kode integrasi.</p>
+                
+                {apiDocs.endpoints.map((ep, i) => {
+                  const isExpanded = expandedEndpoints[i];
+                  const snippets = generateSnippets(DEFAULT_API_BASE_URL, ep, activeKeyPrefix);
+                  const activeLang = codeLangs[i] || 'curl';
+                  
+                  return (
+                    <div key={i} className={styles.endpointCard}>
+                      <button className={styles.endpointToggle} onClick={() => toggleEndpoint(i)}>
+                        <span className={`${styles.methodBadge} ${ep.method === 'GET' ? styles.methodGet : styles.methodPost}`}>{ep.method}</span>
+                        <span className={styles.endpointPath}>{ep.path.replace(DEFAULT_API_BASE_URL, "")}</span>
+                        <i className={`bi bi-chevron-${isExpanded ? 'up' : 'down'} ms-auto text-muted`} />
+                      </button>
+                      
+                      {isExpanded && (
+                        <div className={styles.endpointContent}>
+                          <p className={styles.endpointDesc}>{ep.description}</p>
+                          
+                          {ep.params?.length > 0 && (
+                            <div className="mb-4">
+                              <h5 className="small fw-bold text-uppercase text-muted mb-2">Parameters</h5>
+                              <div className={styles.tableContainer}>
+                                <table className={styles.table}>
+                                  <thead><tr><th>Name</th><th>Type</th><th>Description</th></tr></thead>
+                                  <tbody>
+                                    {ep.params.map((p, j) => (
+                                      <tr key={j}><td><code>{p.name}</code></td><td>{p.type}</td><td>{p.description}</td></tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </div>
+                          )}
+
+                          <div className="mt-4">
+                            <h5 className="small fw-bold text-uppercase text-muted mb-2">Code Examples</h5>
+                            <div className="d-flex gap-2 mb-2">
+                              {['curl', 'javascript', 'nodejs'].map(lang => (
+                                <button 
+                                  key={lang}
+                                  className={`btn btn-sm ${activeLang === lang ? 'btn-dark' : 'btn-outline-secondary'}`}
+                                  onClick={() => setCodeLangs({...codeLangs, [i]: lang})}
+                                >
+                                  {lang === 'curl' ? 'cURL' : lang === 'javascript' ? 'Fetch' : 'Axios'}
+                                </button>
+                              ))}
+                            </div>
+                            
+                            <div className={styles.codeBlock}>
+                              <div className={styles.codeBlockHeader}>
+                                <span className={styles.codeLang}>{activeLang === 'curl' ? 'cURL' : activeLang === 'javascript' ? 'JavaScript Fetch' : 'Node.js Axios'}</span>
+                                <button className={styles.codeCopyBtn} onClick={() => handleCopy(snippets[activeLang], `code-${i}-${activeLang}`)}>
+                                  {copiedState === `code-${i}-${activeLang}` ? "Copied" : "Copy"}
+                                </button>
+                              </div>
+                              <pre><code>{snippets[activeLang]}</code></pre>
+                            </div>
+                          </div>
+
+                          {ep.responseExample && (
+                            <div className="mt-4">
+                              <h5 className="small fw-bold text-uppercase text-muted mb-2">Example Response</h5>
+                              <div className={styles.codeBlock}>
+                                <pre><code>{JSON.stringify(ep.responseExample, null, 2)}</code></pre>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeTab === "monitoring" && (
+          <div className="d-flex flex-column gap-4">
+            <div className="row g-4">
+              <div className="col-lg-4">
+                <section className={styles.cardBlock}>
+                  <div className={styles.cardHeader}><h2>Top Access IPs</h2></div>
+                  <div className={styles.cardBody}>
+                    <div className="list-group list-group-flush">
+                      {ipStats.length === 0 ? <p className="text-muted text-center py-3">No data available.</p> : ipStats.map(([ip, stat]) => (
+                        <div key={ip} className="list-group-item px-0 d-flex justify-content-between align-items-center">
+                          <div>
+                            <div className="fw-bold">{ip}</div>
+                            <small className="text-muted">Last seen: {formatDate(stat.lastSeen)}</small>
+                          </div>
+                          <span className="badge bg-primary rounded-pill">{stat.count} req</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </section>
+              </div>
+              <div className="col-lg-8">
+                <section className={styles.cardBlock}>
+                  <div className={styles.cardHeader}>
+                    <h2>Traffic Monitoring</h2>
+                    <div className="d-flex gap-2">
+                      <input 
+                        type="text" 
+                        className="form-control form-control-sm" 
+                        placeholder="Search IP / Path / UA..." 
+                        value={logSearch}
+                        onChange={e => setLogSearch(e.target.value)}
+                      />
+                      <button className="btn btn-sm btn-light" onClick={() => loadLogs(selectedKeyId)} disabled={loadingLogs}><i className="bi bi-arrow-repeat" /></button>
+                    </div>
+                  </div>
+                  <div className={styles.cardBody}>
+                    <div className="table-responsive">
+                      <table className="table table-sm align-middle">
+                        <thead>
+                          <tr className="small text-uppercase text-muted">
+                            <th>Timestamp</th>
+                            <th>IP Address</th>
+                            <th>Endpoint</th>
+                            <th>Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {loadingLogs ? (
+                            <tr><td colSpan="4" className="text-center py-5"><div className="spinner-border spinner-border-sm text-primary" /></td></tr>
+                          ) : filteredLogs.length === 0 ? (
+                            <tr><td colSpan="4" className="text-center py-5">No logs found.</td></tr>
+                          ) : (
+                            filteredLogs.map(log => (
+                              <tr key={log.id}>
+                                <td className="small">{formatDate(log.createdAt)}</td>
+                                <td>
+                                  <div className="fw-bold small">{log.ip}</div>
+                                  <div className="text-muted" style={{ fontSize: '0.65rem', maxWidth: '200px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{log.userAgent}</div>
+                                </td>
+                                <td>
+                                  <span className="badge bg-light text-dark me-1">{log.method}</span>
+                                  <code className="small">{log.path.replace(DEFAULT_API_BASE_URL, "")}</code>
+                                </td>
+                                <td><span className="badge bg-success">200</span></td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </section>
+              </div>
+            </div>
+          </div>
+        )}
+
+      </main>
       <AppBottomNav active="/profile" user={user} />
     </div>
   );

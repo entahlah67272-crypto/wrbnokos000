@@ -26,15 +26,11 @@ export async function GET(request) {
     // basic check to prevent open proxying of sensitive domains
     const isAllowed = ALLOWED_DOMAINS.some(allowed => domain === allowed || domain.endsWith("." + allowed));
     
-    // Also allow if it's a known image hosting pattern if needed, 
-    // but for now let's stick to known providers for security.
+    // SECURITY: Strict allowlist — if domain is not explicitly allowed, reject.
+    // The previous fallback that allowed any URL ending in .png etc. was vulnerable to SSRF
+    // (e.g. http://169.254.169.254/latest/meta-data/iam/secret.png would pass the old check).
     if (!isAllowed) {
-      // return new NextResponse("Domain not allowed", { status: 403 });
-      // If we want to be more flexible but still safe, we could check if it's an image extension
-      const isPathImage = /\.(png|jpg|jpeg|gif|webp|ico|svg)$/i.test(parsedUrl.pathname);
-      if (!isPathImage) {
-        return new NextResponse("Forbidden: Target is not a supported image or domain not allowed", { status: 403 });
-      }
+      return new NextResponse("Forbidden: Domain not in allowlist", { status: 403 });
     }
 
     const response = await fetch(imageUrl, {

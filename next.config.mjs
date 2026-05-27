@@ -33,7 +33,7 @@ const nextConfig = {
         headers: [
           {
             key: "Content-Security-Policy",
-            value: "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://*.google.com https://*.gstatic.com https://*.googletagmanager.com https://static.cloudflareinsights.com https://*.cloudflare.com https://telegram.org; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://*.gstatic.com https://cdn.jsdelivr.net; img-src 'self' data: blob: https:; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net; frame-src 'self' https://*.google.com https://accounts.google.com https://oauth.telegram.org https://www.google.com; frame-ancestors 'self' https://www.google.com; connect-src 'self' https: wss://*;"
+            value: "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://*.google.com https://*.gstatic.com https://*.googletagmanager.com https://static.cloudflareinsights.com https://*.cloudflare.com https://challenges.cloudflare.com https://telegram.org; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://*.gstatic.com https://cdn.jsdelivr.net; img-src 'self' data: blob: https:; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net; frame-src 'self' https://*.google.com https://accounts.google.com https://oauth.telegram.org https://www.google.com https://challenges.cloudflare.com https://*.cloudflare.com; frame-ancestors 'self' https://www.google.com; connect-src 'self' https: wss://*;"
           },
           {
             key: "Strict-Transport-Security",

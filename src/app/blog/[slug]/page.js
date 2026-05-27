@@ -111,7 +111,7 @@ export default async function BlogDetailPage({ params }) {
         <article className="card border-0 shadow-sm kv-blog-detail">
           {blog.imageUrl ? (
             <>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
+              { }
               <img src={blog.imageUrl} alt={blog.title} className="kv-blog-detail-cover" loading="lazy" decoding="async" />
             </>
           ) : null}

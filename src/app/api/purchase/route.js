@@ -53,6 +53,13 @@ import {
   getNoktelServices,
   setNoktelOrderStatus
 } from "@/lib/noktel";
+import {
+  createOtpinstanOrder,
+  getOtpinstanCountries,
+  getOtpinstanOperators,
+  getOtpinstanServices,
+  setOtpinstanOrderStatus
+} from "@/lib/otpinstan";
 import { normalizePurchaseRecord, sanitizePurchaseForUser } from "@/lib/purchase-status";
 import { 
   extractAdminOnlyTelegramIds, 
@@ -238,6 +245,11 @@ async function rollbackProviderOrder(sourceKey, orderId) {
 
     if (normalizedSource === "noktel") {
       await setNoktelOrderStatus(normalizedOrderId, "cancel");
+      return;
+    }
+
+    if (normalizedSource === "otpinstan") {
+      await setOtpinstanOrderStatus(normalizedOrderId, "cancel");
       return;
     }
   } catch {
@@ -596,6 +608,85 @@ async function preparePurchaseContext({
           serviceId: String(service.serviceId),
           operatorId: "telegram",
           accountId: String(selectedOperator.accountId || selectedOperator.operatorId)
+        })
+    };
+  }
+
+  if (sourceKey === "otpinstan") {
+    const countries = await getOtpinstanCountries();
+    const country = findCountryByNumberId(countries, countryNumberId);
+    if (!country) {
+      throw createHttpError("Negara tidak valid.", 400);
+    }
+
+    const normalizedCountryNumberId = toNonNegativeInteger(country?.numberId ?? country?.id);
+    const allServices = await getOtpinstanServices();
+    // Filter services by selected country
+    const countryServices = (Array.isArray(allServices) ? allServices : []).filter(
+      (item) => toNonNegativeInteger(item?.countryId) === normalizedCountryNumberId
+    );
+
+    const service = findServiceById(countryServices, serviceId);
+    if (!service) {
+      throw createHttpError("Layanan tidak tersedia untuk negara ini.", 400);
+    }
+
+    // Extract service type from the composite serviceId
+    const serviceTypeParts = String(service.serviceId || "").split(":");
+    const serviceType = serviceTypeParts.length > 1 ? serviceTypeParts[1] : String(service.service || "");
+
+    // Get operators for this country and service combination
+    const operators = await getOtpinstanOperators(normalizedCountryNumberId, serviceType);
+    const selectedOperator = findOperatorById(operators, operatorId);
+    if (!selectedOperator) {
+      // If no specific operator found, fallback to "any"
+      const anyOperator = {
+        operatorId: "any",
+        name: "Any (Acak)"
+      };
+      return {
+        source: sourceKey,
+        serverId: server.id,
+        server: getServerLabel(server),
+        serviceId: String(service.serviceId),
+        serviceName: String(service.serviceName || service.serviceId),
+        countryNumberId: normalizedCountryNumberId,
+        country: String(country.name || "Unknown"),
+        providerId: 0,
+        operatorId: "any",
+        expectedPrice: toPositiveInteger(expectedPrice),
+        catalogPrice: resolveCatalogPrice(service?.price, expectedPrice),
+        createOrder: () =>
+          createOtpinstanOrder({
+            countryId: normalizedCountryNumberId,
+            serviceId: String(service.serviceId),
+            operatorId: "any"
+          })
+      };
+    }
+
+    const catalogPrice = resolveCatalogPrice(service?.price, expectedPrice);
+    if (!catalogPrice) {
+      throw createHttpError("Harga layanan tidak valid.", 400);
+    }
+
+    return {
+      source: sourceKey,
+      serverId: server.id,
+      server: getServerLabel(server),
+      serviceId: String(service.serviceId),
+      serviceName: String(service.serviceName || service.serviceId),
+      countryNumberId: normalizedCountryNumberId,
+      country: String(country.name || "Unknown"),
+      providerId: 0,
+      operatorId: String(selectedOperator.operatorId || operatorId),
+      expectedPrice: toPositiveInteger(expectedPrice),
+      catalogPrice,
+      createOrder: () =>
+        createOtpinstanOrder({
+          countryId: normalizedCountryNumberId,
+          serviceId: String(service.serviceId),
+          operatorId: String(selectedOperator.operatorId || operatorId)
         })
     };
   }

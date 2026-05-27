@@ -137,6 +137,16 @@ export default function AdminPage() {
   const [selectedTelegramForToggle, setSelectedTelegramForToggle] = useState(null);
   const [toggleTelegramLoading, setToggleTelegramLoading] = useState(false);
   const [loadingTelegramError, setLoadingTelegramError] = useState(null);
+  const [waBotStatus, setWaBotStatus] = useState(null);
+  const [loadingWaBot, setLoadingWaBot] = useState(false);
+  const [waBotActionLoading, setWaBotActionLoading] = useState("");
+  const [waBotTestForm, setWaBotTestForm] = useState({
+    target: "",
+    message: "Halo, ini pesan test dari wa bot."
+  });
+  const [waPairingNumber, setWaPairingNumber] = useState("");
+  const [waConnectionMethod, setWaConnectionMethod] = useState("QR");
+  const [savingWaSettings, setSavingWaSettings] = useState(false);
   const importDbInputRef = useRef(null);
   const telegramAutoVerifyOtpRef = useRef("");
   const telegramFormIdMeta = getMaskedTelegramIdMeta(telegramForm.telegramId);
@@ -236,6 +246,8 @@ export default function AdminPage() {
       const siteSettingsData = await siteSettingsResponse.json();
       if (siteSettingsResponse.ok && siteSettingsData?.siteSettings) {
         setSiteSettings(siteSettingsData.siteSettings);
+        setWaConnectionMethod(siteSettingsData.siteSettings.waConnectionMethod || "QR");
+        setWaPairingNumber(siteSettingsData.siteSettings.waPairingNumber || "");
       }
 
       const promoData = await promoResponse.json();
@@ -308,10 +320,48 @@ export default function AdminPage() {
     }
   }, []);
 
+  const loadWaBotStatus = useCallback(async (silent = false) => {
+    if (!silent) {
+      setLoadingWaBot(true);
+    }
+
+    try {
+      const response = await fetch("/api/admin/wa-bot", { cache: "no-store" });
+      const data = await parseJsonResponse(response);
+      if (response.ok && data?.waBot) {
+        setWaBotStatus(data.waBot);
+      }
+    } catch {
+      if (!silent) {
+        setWaBotStatus((prev) => prev || { status: "error" });
+      }
+    } finally {
+      setLoadingWaBot(false);
+    }
+  }, []);
+
   useEffect(() => {
     loadAdminData();
     loadBackups();
   }, [loadAdminData, loadBackups]);
+
+  useEffect(() => {
+    if (activeTab !== "whatsapp") {
+      return;
+    }
+
+    const initialTimer = window.setTimeout(() => {
+      loadWaBotStatus();
+    }, 0);
+    const timer = window.setInterval(() => {
+      loadWaBotStatus(true);
+    }, 3000);
+
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(timer);
+    };
+  }, [activeTab, loadWaBotStatus]);
 
   function toggleSidebar() {
     setSidebarOpen((prev) => !prev);
@@ -782,6 +832,101 @@ export default function AdminPage() {
     }
   }
 
+  async function handleWaBotAction(action) {
+    setWaBotActionLoading(action);
+
+    try {
+      const response = await fetch("/api/admin/wa-bot", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action })
+      });
+      const data = await parseJsonResponse(response);
+
+      if (data?.waBot) {
+        setWaBotStatus(data.waBot);
+      }
+
+      if (!response.ok) {
+        await showErrorAlert("wa bot gagal", data.message || "wa bot belum bisa diproses.");
+        return;
+      }
+
+      await showSuccessAlert("wa bot", data.message || "Perintah wa bot diproses.");
+      await loadWaBotStatus(true);
+    } catch {
+      await showErrorAlert("wa bot error", "Terjadi kesalahan saat menghubungi wa bot.");
+    } finally {
+      setWaBotActionLoading("");
+    }
+  }
+
+  async function handleSaveWaSettings() {
+    setSavingWaSettings(true);
+    try {
+      const response = await fetch("/api/admin/site-settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          waConnectionMethod,
+          waPairingNumber
+        })
+      });
+      const data = await response.json();
+      if (response.ok) {
+        await showSuccessAlert("Berhasil", "Pengaturan wa bot disimpan.");
+        setSiteSettings(data.siteSettings);
+      } else {
+        await showErrorAlert("Gagal", data.message || "Gagal menyimpan pengaturan.");
+      }
+    } catch {
+      await showErrorAlert("Error", "Gagal menyimpan pengaturan.");
+    } finally {
+      setSavingWaSettings(false);
+    }
+  }
+
+  async function handleWaBotTestSend(event) {
+    event.preventDefault();
+    const target = String(waBotTestForm.target || "").trim();
+    const message = String(waBotTestForm.message || "").trim();
+
+    if (!target || !message) {
+      await showErrorAlert("Data test kosong", "Isi nomor WhatsApp tujuan dan pesan test dulu.");
+      return;
+    }
+
+    setWaBotActionLoading("send-test");
+
+    try {
+      const response = await fetch("/api/admin/wa-bot", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "send-test",
+          target,
+          message
+        })
+      });
+      const data = await parseJsonResponse(response);
+
+      if (data?.waBot) {
+        setWaBotStatus(data.waBot);
+      }
+
+      if (!response.ok) {
+        await showErrorAlert("Test WA gagal", data.message || "Pesan test belum bisa dikirim.");
+        return;
+      }
+
+      await showSuccessAlert("Test WA terkirim", data.message || "Pesan test berhasil dikirim.");
+    } catch {
+      await showErrorAlert("Test WA error", "Terjadi kesalahan saat mengirim pesan test.");
+    } finally {
+      setWaBotActionLoading("");
+    }
+  }
+
   async function handleSendTelegramOtp() {
     const phoneNumber = String(telegramForm.phoneNumber || "").trim();
     if (!phoneNumber) {
@@ -1133,6 +1278,23 @@ export default function AdminPage() {
   const referralTotalBonus = referralRewards.reduce((sum, reward) => sum + (Number(reward.bonusAmount) || 0), 0);
   const referralReferrerCount = new Set(referralRewards.map((reward) => reward.referrerId).filter(Boolean)).size;
   const chartHasRevenue = adminStats.dailyStats.some((item) => Number(item.revenue) > 0);
+  const waStatus = String(waBotStatus?.status || "disconnected").toLowerCase();
+  const waStatusLabel = {
+    connected: "Connected",
+    synchronizing: "Sinkronisasi",
+    awaiting_scan: "Menunggu Scan",
+    connecting: "Connecting",
+    disconnected: "Disconnected",
+    error: "Error"
+  }[waStatus] || waStatus;
+  const waStatusBadge =
+    waStatus === "connected"
+      ? "bg-success"
+      : waStatus === "awaiting_scan"
+        ? "bg-warning text-dark"
+        : waStatus === "connecting" || waStatus === "synchronizing"
+          ? "bg-primary"
+          : "bg-secondary";
 
   if (!mounted) return null;
 
@@ -1241,6 +1403,16 @@ export default function AdminPage() {
               Server 7 (Telegram)
             </button>
           </li>
+          <li className="kv-sidebar-item">
+            <button
+              type="button"
+              className={`kv-nav-link border-0 w-100 text-start bg-transparent ${activeTab === "whatsapp" ? "active" : ""}`}
+              onClick={() => { setActiveTab("whatsapp"); setSidebarOpen(false); }}
+            >
+              <i className="bi bi-whatsapp" />
+              wa bot
+            </button>
+          </li>
           <hr className="my-2 opacity-10 border-light" />
           <li className="kv-sidebar-item">
             <Link href="/admin/analytics" className="kv-nav-link" scroll={false}>
@@ -1289,6 +1461,7 @@ export default function AdminPage() {
                 {activeTab === "referrals" && "Program Referral"}
                 {activeTab === "maintenance" && "Panel Database"}
                 {activeTab === "noktel" && "Server 7 (Nokos Telegram)"}
+                {activeTab === "whatsapp" && "wa bot"}
               </h1>
               <p className="kv-page-subtitle d-none d-sm-block">Semua kontrol {siteSettings?.siteName || "ARYANOKOS"} ada di sini.</p>
             </div>
@@ -2067,6 +2240,199 @@ export default function AdminPage() {
                    </div>
                 </div>
              </div>
+          </div>
+        )}
+
+        {activeTab === "whatsapp" && (
+          <div className="fade-in">
+            <div className="row g-3">
+              <div className="col-12 col-xl-4">
+                <div className="kv-card border-0 shadow-sm p-4 mb-3">
+                  <div className="d-flex align-items-center justify-content-between gap-3 mb-3">
+                    <div>
+                      <h2 className="h6 fw-bold mb-1">Koneksi wa bot</h2>
+                      <p className="text-muted small mb-0">Pilih metode koneksi bot.</p>
+                    </div>
+                    <span className={`badge rounded-pill ${waStatusBadge}`}>{waStatusLabel}</span>
+                  </div>
+
+                  <div className="mb-3">
+                    <label className="kv-label">Metode Koneksi</label>
+                    <select 
+                      className="kv-input" 
+                      value={waConnectionMethod}
+                      onChange={(e) => setWaConnectionMethod(e.target.value)}
+                    >
+                      <option value="QR">Scan QR Code</option>
+                      <option value="PAIRING">Pairing Code</option>
+                    </select>
+                  </div>
+
+                  {waConnectionMethod === "PAIRING" && (
+                    <div className="mb-3">
+                      <label className="kv-label">Nomor Pairing (Format: 62...)</label>
+                      <input 
+                        type="text" 
+                        className="kv-input" 
+                        placeholder="628123456789"
+                        value={waPairingNumber}
+                        onChange={(e) => setWaPairingNumber(e.target.value)}
+                      />
+                    </div>
+                  )}
+
+                  <button 
+                    className="kv-btn kv-btn-secondary w-100 py-2 mb-3"
+                    onClick={handleSaveWaSettings}
+                    disabled={savingWaSettings}
+                  >
+                    {savingWaSettings ? "Menyimpan..." : "Simpan Setelan Koneksi"}
+                  </button>
+
+                  <div className="rounded-4 border bg-light-subtle p-3 text-center mb-3">
+                    {loadingWaBot ? (
+                      <div className="py-5 text-muted">
+                        <div className="spinner-border spinner-border-sm me-2" />
+                        Memuat status...
+                      </div>
+                    ) : (waBotStatus?.qrDataUrl && waConnectionMethod === "QR") ? (
+                      <>
+                        <img
+                          src={waBotStatus?.qrDataUrl}
+                          alt="QR wa bot"
+                          className="img-fluid rounded-3 bg-white p-2 border"
+                          style={{ maxWidth: "260px" }}
+                        />
+                        <div className="small text-muted mt-2">
+                          Buka WhatsApp, pilih perangkat tertaut, lalu scan QR ini.
+                        </div>
+                      </>
+                    ) : (waBotStatus?.pairingCode && waConnectionMethod === "PAIRING") ? (
+                      <div className="py-4">
+                        <div className="small text-muted mb-2">Kode Pairing:</div>
+                        <div className="display-6 fw-bold text-primary font-monospace">{waBotStatus?.pairingCode}</div>
+                        <div className="small text-muted mt-3">
+                          Buka WhatsApp, pilih Perangkat Tertaut  Tautkan dengan nomor telepon, lalu masukkan kode ini.
+                        </div>
+                      </div>
+                    ) : waStatus === "connected" ? (
+                      <div className="py-4">
+                        <i className="bi bi-check-circle-fill text-success fs-1" />
+                        <div className="fw-bold mt-2">wa bot tersambung</div>
+                        <div className="text-muted small">Nomor: {waBotStatus?.botNumber || "-"}</div>
+                      </div>
+                    ) : (
+                      <div className="py-4">
+                        <i className="bi bi-qr-code-scan text-success fs-1" />
+                        <div className="fw-bold mt-2">
+                          {waConnectionMethod === "QR" ? "Belum ada QR aktif" : "Belum ada kode aktif"}
+                        </div>
+                        <div className="text-muted small">
+                          Klik {waConnectionMethod === "QR" ? "Tampilkan QR" : "Dapatkan Kode"} untuk mulai login.
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="d-grid gap-2">
+                    <button
+                      type="button"
+                      className="kv-btn kv-btn-primary py-2"
+                      onClick={() => handleWaBotAction("start")}
+                      disabled={Boolean(waBotActionLoading)}
+                    >
+                      {waBotActionLoading === "start" ? "Menyiapkan..." : (waConnectionMethod === "QR" ? "Tampilkan QR / Reconnect" : "Dapatkan Kode Pairing")}
+                    </button>
+                    <button
+                      type="button"
+                      className="kv-btn kv-btn-outline py-2"
+                      onClick={() => loadWaBotStatus()}
+                      disabled={loadingWaBot || Boolean(waBotActionLoading)}
+                    >
+                      Refresh Status
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-outline-danger rounded-3 py-2"
+                      onClick={() => handleWaBotAction("logout")}
+                      disabled={Boolean(waBotActionLoading)}
+                    >
+                      {waBotActionLoading === "logout" ? "Logout..." : "Hapus Session WA"}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="col-12 col-xl-8">
+                <div className="kv-card border-0 shadow-sm p-4 h-100">
+                  <div className="d-flex align-items-start justify-content-between gap-3 flex-wrap mb-3">
+                    <div>
+                      <h2 className="h6 fw-bold mb-1">Test Kirim Pesan</h2>
+                      <p className="text-muted small mb-0">Gunakan ini untuk memastikan wa bot sudah bisa mengirim pesan.</p>
+                    </div>
+                    <span className="badge bg-light text-muted border rounded-pill">
+                      {waBotStatus?.isFullyReady ? "Ready" : "Belum ready"}
+                    </span>
+                  </div>
+
+                  <form className="row g-3" onSubmit={handleWaBotTestSend}>
+                    <div className="col-12 col-md-5">
+                      <label className="kv-label">Nomor Tujuan</label>
+                      <input
+                        type="text"
+                        className="kv-input"
+                        placeholder="628123456789"
+                        value={waBotTestForm.target}
+                        onChange={(event) => setWaBotTestForm((prev) => ({ ...prev, target: event.target.value }))}
+                      />
+                      <div className="text-muted small mt-1">Format 08 atau 62 bisa dipakai.</div>
+                    </div>
+                    <div className="col-12 col-md-7">
+                      <label className="kv-label">Pesan Test</label>
+                      <textarea
+                        className="kv-input"
+                        rows="4"
+                        value={waBotTestForm.message}
+                        onChange={(event) => setWaBotTestForm((prev) => ({ ...prev, message: event.target.value }))}
+                      />
+                    </div>
+                    <div className="col-12">
+                      <button
+                        type="submit"
+                        className="kv-btn kv-btn-primary py-2"
+                        disabled={waStatus !== "connected" || !waBotStatus?.isFullyReady || waBotActionLoading === "send-test"}
+                      >
+                        {waBotActionLoading === "send-test" ? "Mengirim..." : "Kirim Pesan Test"}
+                      </button>
+                    </div>
+                  </form>
+
+                  <div className="row g-2 mt-3">
+                    {[
+                      ["Status", waStatusLabel],
+                      ["Nomor Bot", waBotStatus?.botNumber || "-"],
+                      ["Sync", waBotStatus?.isSyncing ? "Berjalan" : "Tidak"],
+                      ["Sending", waBotStatus?.isSending ? "Ya" : "Tidak"]
+                    ].map(([label, value]) => (
+                      <div key={label} className="col-6 col-lg-3">
+                        <div className="border rounded-4 p-3 bg-light-subtle h-100">
+                          <div className="text-muted small">{label}</div>
+                          <div className="fw-bold text-dark">{value}</div>
+                        </div>
+                      </div>
+                    ))}
+                    {waBotStatus?.pairingCode && waConnectionMethod === "PAIRING" && (
+                      <div className="col-12 mt-2">
+                        <div className="border rounded-4 p-3 bg-primary-subtle border-primary-subtle">
+                          <div className="text-primary small fw-bold">Kode Pairing Aktif</div>
+                          <div className="display-5 fw-bold text-primary font-monospace">{waBotStatus.pairingCode}</div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
         )}
 

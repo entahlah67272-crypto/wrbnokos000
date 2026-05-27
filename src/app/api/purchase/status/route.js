@@ -7,6 +7,8 @@ import { getOceanMainOrderStatus } from "@/lib/oceansim-main";
 import { getRuangOtpIndoOrderStatus } from "@/lib/ruangotp-indo";
 import { getRumahOtpOrderStatus } from "@/lib/rumahotp";
 import { getNoktelOrderStatus } from "@/lib/noktel";
+import { getOtpinstanOrderStatus } from "@/lib/otpinstan";
+import { getJasaOtpV1OrderStatus } from "@/lib/jasaotp-v1";
 import { readDb, updateDb } from "@/lib/db";
 import { getResolvedOtpCode, normalizePurchaseRecord, sanitizePurchaseForUser } from "@/lib/purchase-status";
 import { isWithinDedupeWindow } from "@/lib/notification-dedupe";
@@ -125,6 +127,10 @@ export async function GET(request) {
       statusData = await getRumahOtpOrderStatus(orderId);
     } else if (sourceKey === "noktel") {
       statusData = await getNoktelOrderStatus(orderId);
+    } else if (sourceKey === "otpinstan") {
+      statusData = await getOtpinstanOrderStatus(orderId);
+    } else if (sourceKey === "jasaotpv1") {
+      statusData = await getJasaOtpV1OrderStatus(orderId);
     } else {
       statusData = await getOceanSimOrderStatus(orderId);
     }

@@ -8,6 +8,7 @@ import { buildEmailRequestMetadataHtml, buildEmailWrapper, NOTICE_STYLE, resolve
 import { generateId } from "@/lib/security";
 import { sendTelegramMessage, TelegramTemplates } from "@/lib/telegram-bot";
 import sgMail from "@sendgrid/mail";
+import { sendOtpMessage } from "@/lib/wa-bot";
 
 if (process.env.SENDGRID_API_KEY) {
   sgMail.setApiKey(process.env.SENDGRID_API_KEY);
@@ -122,6 +123,30 @@ export async function sendOtpViaTelegram(telegramId, otp, language = "id", reque
 }
 
 /**
+ * Send OTP via WhatsApp Bot
+ */
+export async function sendOtpViaWhatsApp(waNumber, otp, language = "id", requestMetadata = null) {
+  if (!waNumber || !otp) {
+    return { success: false, message: "Nomor WhatsApp atau OTP tidak boleh kosong." };
+  }
+
+  try {
+    const text = `Kode verifikasi masuk ARYANOKOS Anda adalah: ${otp}\n\nKode ini berlaku selama 10 menit. Jangan bagikan kode ini kepada siapapun demi keamanan akun Anda.`;
+    const result = await sendOtpMessage(waNumber, text, otp);
+
+    if (!result) {
+      console.error("[OTP] WhatsApp send failed");
+      return { success: false, message: "Gagal mengirim OTP ke WhatsApp. Pastikan bot terhubung." };
+    }
+
+    return { success: true };
+  } catch (error) {
+    console.error("[OTP] Failed to send WhatsApp message:", error.message);
+    return { success: false, message: error.message };
+  }
+}
+
+/**
  * Create OTP Session
  * Stores temporary OAuth data that requires OTP verification
  */
@@ -211,6 +236,7 @@ export async function resendOtp(sessionId, requestMetadata = null) {
   const userData = session.userData || {};
   const email = userData.email;
   const telegramId = userData.telegramId;
+  const whatsapp = userData.whatsapp;
   const language = userData.language || "id";
 
   let otpSendResult;
@@ -218,6 +244,8 @@ export async function resendOtp(sessionId, requestMetadata = null) {
     otpSendResult = await sendOtpViaEmail(email, newOtp, language, requestMetadata);
   } else if (session.deliveryMethod === "telegram" && telegramId) {
     otpSendResult = await sendOtpViaTelegram(telegramId, newOtp, language, requestMetadata);
+  } else if (session.deliveryMethod === "whatsapp" && whatsapp) {
+    otpSendResult = await sendOtpViaWhatsApp(whatsapp, newOtp, language, requestMetadata);
   } else {
     return { success: false, message: "Metode pengiriman tidak valid." };
   }

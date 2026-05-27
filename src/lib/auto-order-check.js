@@ -7,11 +7,12 @@ import { getOceanSimOrderStatus, setOceanSimOrderStatus } from "@/lib/oceansim";
 import { getOtpCepatOrderStatus, setOtpCepatOrderStatus } from "@/lib/otpcepat";
 import { getOceanMainOrderStatus, setOceanMainOrderStatus } from "@/lib/oceansim-main";
 import { getJasaOtpOrderStatus, setJasaOtpOrderStatus } from "@/lib/jasaotp";
-import { getRuangOtpIndoOrderStatus, setRuangOtpIndoOrderStatus } from "@/lib/ruangotp-indo";
+import { getRuangOtpOrderStatus, setRuangOtpOrderStatus, clearAutoCancelTimer } from "@/lib/ruangotp";
 import { getRumahOtpOrderStatus, setRumahOtpOrderStatus } from "@/lib/rumahotp";
 import { getJasaOtpV1OrderStatus, setJasaOtpV1OrderStatus } from "@/lib/jasaotp-v1";
 import { getVirtuSimOrderStatus, setVirtuSimOrderStatus } from "@/lib/virtusim";
 import { getNoktelOrderStatus, setNoktelOrderStatus } from "@/lib/noktel";
+import { getOtpinstanOrderStatus, setOtpinstanOrderStatus } from "@/lib/otpinstan";
 import { isPendingPurchase, normalizePurchaseRecord } from "@/lib/purchase-status";
 import { isWithinDedupeWindow } from "@/lib/notification-dedupe";
 import { 
@@ -102,8 +103,8 @@ async function getOrderStatusFromProvider(order) {
       return await getJasaOtpOrderStatus(order.orderId);
     } else if (sourceKey === "oceansim") {
       return await getOceanMainOrderStatus(order.orderId);
-    } else if (sourceKey === "ruangotpindo") {
-      return await getRuangOtpIndoOrderStatus(order.orderId);
+    } else if (sourceKey === "ruangotp") {
+      return await getRuangOtpOrderStatus(order.orderId);
     } else if (sourceKey === "rumahotp") {
       return await getRumahOtpOrderStatus(order.orderId);
     } else if (sourceKey === "virtusim") {
@@ -112,6 +113,8 @@ async function getOrderStatusFromProvider(order) {
       return await getJasaOtpV1OrderStatus(order.orderId);
     } else if (sourceKey === "noktel") {
       return await getNoktelOrderStatus(order.orderId);
+    } else if (sourceKey === "otpinstan") {
+      return await getOtpinstanOrderStatus(order.orderId);
     } else {
       // Default to OceanSim
       return await getOceanSimOrderStatus(order.orderId);
@@ -152,8 +155,10 @@ async function cancelOrderAtProvider(order) {
       return await setJasaOtpOrderStatus(order.orderId, "cancel");
     } else if (sourceKey === "oceansim") {
       return await setOceanMainOrderStatus(order.orderId, "cancel");
-    } else if (sourceKey === "ruangotpindo") {
-      return await setRuangOtpIndoOrderStatus(order.orderId, "cancel");
+    } else if (sourceKey === "ruangotp") {
+      await setRuangOtpOrderStatus(order.orderId, "cancel");
+      // Clear auto-cancel timer if order was manually cancelled
+      clearAutoCancelTimer(order.orderId);
     } else if (sourceKey === "rumahotp") {
       return await setRumahOtpOrderStatus(order.orderId, "cancel");
     } else if (sourceKey === "virtusim") {
@@ -162,6 +167,8 @@ async function cancelOrderAtProvider(order) {
       return await setJasaOtpV1OrderStatus(order.orderId, "cancel");
     } else if (sourceKey === "noktel") {
       return await setNoktelOrderStatus(order.orderId, "cancel");
+    } else if (sourceKey === "otpinstan") {
+      return await setOtpinstanOrderStatus(order.orderId, "cancel");
     } else {
       // Default to OceanSim
       return await setOceanSimOrderStatus(order.orderId, "cancel");
@@ -191,7 +198,7 @@ export async function autoCheckOtpStatus() {
     return { checkedCount: 0, updatedCount: 0, notificationCount: 0 };
   }
 
-  console.log(`[AUTO-CHECK] Checking ${pendingPurchases.length} pending orders...`);
+  // console.log(`[AUTO-CHECK] Checking ${pendingPurchases.length} pending orders...`);
   
   // 1. Fetch statuses OUTSIDE of lock
   const updates = [];
@@ -262,7 +269,8 @@ export async function autoCheckOtpStatus() {
         }
 
         // AUTO-REFUND
-        if (nextStatus === "canceled" && previousStatus !== "canceled" && !order.refundedAt) {
+        const isRefundableStatus = nextStatus === "canceled" || nextStatus === "failed" || nextStatus === "expired" || nextStatus === "timeout";
+        if (isRefundableStatus && previousStatus !== nextStatus && !order.refundedAt) {
           const refundAmount = Math.max(0, Math.floor(Number(order.price) || 0));
           if (refundAmount > 0) {
             const user = mutableDb.users.find((u) => u.id === order.userId);

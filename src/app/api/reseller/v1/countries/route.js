@@ -6,6 +6,7 @@ import { getRuangOtpIndoCountries } from "@/lib/ruangotp-indo";
 import { getRumahOtpCountries } from "@/lib/rumahotp";
 import { getJasaOtpV1Countries } from "@/lib/jasaotp-v1";
 import { getNoktelCountries } from "@/lib/noktel";
+import { getOtpinstanCountries } from "@/lib/otpinstan";
 import { getMaintenanceResponse } from "@/lib/maintenance";
 import { resolveNokosServer } from "@/lib/nokos-server";
 import { requireResellerApiAuth } from "@/lib/reseller-api";
@@ -46,6 +47,8 @@ export async function GET(request) {
       countries = await getJasaOtpV1Countries();
     } else if (server.key === "noktel") {
       countries = serviceId ? await getNoktelCountries(serviceId) : [];
+    } else if (server.key === "otpinstan") {
+      countries = await getOtpinstanCountries();
     } else {
       return NextResponse.json({ message: "Server ini belum didukung." }, { status: 400 });
     }

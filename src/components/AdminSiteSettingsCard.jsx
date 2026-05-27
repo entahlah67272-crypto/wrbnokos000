@@ -56,6 +56,13 @@ function createSiteSettingsForm(settings) {
     nokosServerStatus: normalizeServerStatusMap(source.nokosServerStatus),
     paymentFees:
       source.paymentFees && typeof source.paymentFees === "object" ? source.paymentFees : {},
+    aiAssistantPrompt: source.aiAssistantPrompt || fallback.aiAssistantPrompt,
+    aiAssistantGreeting: source.aiAssistantGreeting || fallback.aiAssistantGreeting,
+    aiAssistantModel: source.aiAssistantModel || fallback.aiAssistantModel,
+    aiAssistantThinkingLevel: source.aiAssistantThinkingLevel || fallback.aiAssistantThinkingLevel,
+    aiAssistantGoogleSearchEnabled: source.aiAssistantGoogleSearchEnabled === undefined
+      ? fallback.aiAssistantGoogleSearchEnabled
+      : toBoolean(source.aiAssistantGoogleSearchEnabled),
     telegramNotificationTargets: Array.isArray(source.telegramNotificationTargets) ? source.telegramNotificationTargets.join(", ") : ""
   };
 }
@@ -176,6 +183,11 @@ export default function AdminSiteSettingsCard({ initialSettings, onSaved }) {
       formData.append("referralBonusAmount", String(form.referralBonusAmount || 0));
       formData.append("nokosServerStatus", JSON.stringify(form.nokosServerStatus || {}));
       formData.append("paymentFees", JSON.stringify(form.paymentFees || {}));
+      formData.append("aiAssistantPrompt", form.aiAssistantPrompt || "");
+      formData.append("aiAssistantGreeting", form.aiAssistantGreeting || "");
+      formData.append("aiAssistantModel", form.aiAssistantModel || "");
+      formData.append("aiAssistantThinkingLevel", form.aiAssistantThinkingLevel || "");
+      formData.append("aiAssistantGoogleSearchEnabled", form.aiAssistantGoogleSearchEnabled ? "true" : "false");
       formData.append("telegramNotificationTargets", form.telegramNotificationTargets || "");
 
       if (faviconFile) {
@@ -206,8 +218,9 @@ export default function AdminSiteSettingsCard({ initialSettings, onSaved }) {
       setFaviconFile(null);
       setOgImageFile(null);
       await Promise.all([
-        mutate("/api/site-settings", data, { revalidate: true }),
-        mutate("/api/site-settings?maintenanceCheck=1", data, { revalidate: true })
+        // Trigger revalidation instead of passing partial data which might corrupt the SWR cache structure
+        mutate("/api/site-settings"),
+        mutate("/api/site-settings?maintenanceCheck=1")
       ]);
       window.dispatchEvent(new Event("site-settings-updated"));
       await showSuccessAlert("Website diperbarui", "Title, favicon, dan metadata website berhasil disimpan.");
@@ -232,6 +245,39 @@ export default function AdminSiteSettingsCard({ initialSettings, onSaved }) {
         <div className="row g-3">
           <div className="col-12 col-xxl-7">
             <div className="row g-3">
+              <div className="col-12">
+                <div className="kv-maintenance-box">
+                  <div className="kv-form-group">
+                    <div className="d-flex align-items-center justify-content-between mb-2">
+                      <div>
+                        <label className="kv-label mb-1">Maintenance Mode</label>
+                        <div className="form-text mt-0">Saat aktif, user umum akan melihat halaman maintenance. <strong>Admin tetap bisa mengakses situs.</strong></div>
+                      </div>
+                      <div className="form-check form-switch m-0 kv-admin-setting-switch">
+                        <input
+                          className="form-check-input"
+                          type="checkbox"
+                          id="maintenanceToggleTop"
+                          checked={form.maintenanceEnabled}
+                          onChange={(event) => updateField("maintenanceEnabled", event.target.checked)}
+                        />
+                        <label className="form-check-label" htmlFor="maintenanceToggleTop">
+                          {form.maintenanceEnabled ? <span className="text-warning fw-bold">ON</span> : <span className="text-success fw-bold">OFF</span>}
+                        </label>
+                      </div>
+                    </div>
+                    {form.maintenanceEnabled && (
+                      <textarea
+                        className="form-control mt-2"
+                        rows="2"
+                        value={form.maintenanceMessage}
+                        onChange={(event) => updateField("maintenanceMessage", event.target.value)}
+                        placeholder="Contoh: Website sedang maintenance sebentar, coba lagi beberapa menit ya."
+                      />
+                    )}
+                  </div>
+                </div>
+              </div>
               <div className="col-12 col-md-6">
                 <label className="form-label">Bahasa Website</label>
                 <select className="form-select" value={form.language} onChange={(event) => updateField("language", event.target.value)}>
@@ -363,6 +409,75 @@ export default function AdminSiteSettingsCard({ initialSettings, onSaved }) {
                 <small className="form-text text-muted">Pisahkan dengan koma jika lebih dari satu. Bot harus jadi admin di channel tersebut.</small>
               </div>
               <div className="col-12">
+                <div className="kv-maintenance-box">
+                  <div className="kv-admin-setting-head mb-2">
+                    <div>
+                      <label className="form-label mb-1">Persona AI Assistant</label>
+                      <div className="form-text mt-0">Atur AI Assistant harus berperan sebagai siapa saat menjawab user.</div>
+                    </div>
+                    <div className="form-check form-switch m-0 kv-admin-setting-switch">
+                      <input
+                        id="aiAssistantGoogleSearchEnabled"
+                        type="checkbox"
+                        className="form-check-input"
+                        checked={form.aiAssistantGoogleSearchEnabled}
+                        onChange={(event) => updateField("aiAssistantGoogleSearchEnabled", event.target.checked)}
+                      />
+                      <label className="form-check-label" htmlFor="aiAssistantGoogleSearchEnabled">
+                        Google Search
+                      </label>
+                    </div>
+                  </div>
+                  <div className="row g-2 mb-2">
+                    <div className="col-12 col-md-6">
+                      <label className="form-label">Model AI (Groq)</label>
+                      <select
+                        className="form-select"
+                        value={form.aiAssistantModel}
+                        onChange={(event) => updateField("aiAssistantModel", event.target.value)}
+                      >
+                        <option value="qwen/qwen3-32b">Qwen 3 32B (Default)</option>
+                        <option value="qwen-2.5-coder-32b">Qwen 2.5 Coder 32B</option>
+                        <option value="llama-3.3-70b-versatile">Llama 3.3 70B Versatile</option>
+                        <option value="deepseek-r1-distill-llama-70b">DeepSeek R1 Distill Llama 70B</option>
+                        <option value="gemma2-9b-it">Gemma 2 9B IT</option>
+                        {form.aiAssistantModel && !["qwen/qwen3-32b", "qwen-2.5-coder-32b", "llama-3.3-70b-versatile", "deepseek-r1-distill-llama-70b", "gemma2-9b-it"].includes(form.aiAssistantModel) && (
+                          <option value={form.aiAssistantModel}>{form.aiAssistantModel} (Kustom)</option>
+                        )}
+                      </select>
+                    </div>
+                    <div className="col-12 col-md-6">
+                      <label className="form-label">Thinking Level</label>
+                      <select
+                        className="form-select"
+                        value={form.aiAssistantThinkingLevel}
+                        onChange={(event) => updateField("aiAssistantThinkingLevel", event.target.value)}
+                      >
+                        <option value="LOW">Low</option>
+                        <option value="MEDIUM">Medium</option>
+                        <option value="HIGH">High</option>
+                      </select>
+                    </div>
+                  </div>
+                  <label className="form-label">Kalimat Pembuka AI</label>
+                  <input
+                    type="text"
+                    className="form-control mb-2"
+                    value={form.aiAssistantGreeting}
+                    onChange={(event) => updateField("aiAssistantGreeting", event.target.value)}
+                    placeholder="Halo! Ada yang bisa saya bantu?"
+                  />
+                  <label className="form-label">Prompt Persona</label>
+                  <textarea
+                    className="form-control"
+                    rows="6"
+                    value={form.aiAssistantPrompt}
+                    onChange={(event) => updateField("aiAssistantPrompt", event.target.value)}
+                    placeholder="Contoh: Kamu adalah CS ARYANOKOS yang ramah, cepat, dan selalu memberi arahan menu."
+                  />
+                </div>
+              </div>
+              <div className="col-12">
                 <label className="form-label">Meta Keywords</label>
                 <textarea
                   className="form-control"
@@ -438,7 +553,7 @@ export default function AdminSiteSettingsCard({ initialSettings, onSaved }) {
                       <div key={`admin-fee-${method.id}`} className="col-12 col-md-6">
                         <div className="kv-admin-fee-item border rounded p-2">
                           <div className="kv-admin-fee-info">
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            { }
                             <img src={method.icon} alt={method.id} style={{ width: 24, height: 24, objectFit: "contain" }} />
                             <small className="fw-semibold">{method.label.id}</small>
                           </div>
@@ -501,37 +616,7 @@ export default function AdminSiteSettingsCard({ initialSettings, onSaved }) {
                   </div>
                 </div>
               </div>
-              <div className="col-12">
-                <div className="kv-maintenance-box">
-                  <div className="kv-admin-setting-head mb-2">
-                    <div>
-                      <label className="form-label mb-1" htmlFor="maintenanceEnabled">Mode Maintenance</label>
-                      <div className="form-text mt-0">Saat aktif, halaman user akan diarahkan ke halaman 503.</div>
-                    </div>
-                    <div className="form-check form-switch m-0 kv-admin-setting-switch">
-                      <input
-                        id="maintenanceEnabled"
-                        type="checkbox"
-                        className="form-check-input"
-                        checked={form.maintenanceEnabled}
-                        onChange={(event) => updateField("maintenanceEnabled", event.target.checked)}
-                      />
-                      <label className="form-check-label" htmlFor="maintenanceEnabled">
-                        {form.maintenanceEnabled ? "Maintenance Aktif" : "Maintenance Nonaktif"}
-                      </label>
-                    </div>
-                  </div>
-                  <label className="form-label">Pesan Maintenance (Opsional)</label>
-                  <textarea
-                    className="form-control"
-                    rows="2"
-                    value={form.maintenanceMessage}
-                    onChange={(event) => updateField("maintenanceMessage", event.target.value)}
-                    placeholder="Contoh: Website sedang maintenance sebentar, coba lagi beberapa menit ya."
-                    disabled={!form.maintenanceEnabled}
-                  />
-                </div>
-              </div>
+
             </div>
 
             <button type="submit" className="btn btn-success mt-3" disabled={saving}>
@@ -552,7 +637,7 @@ export default function AdminSiteSettingsCard({ initialSettings, onSaved }) {
                 <div className="kv-site-preview-favicon-wrap">
                   {faviconPreviewUrl ? (
                     <>
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      { }
                       <img src={faviconPreviewUrl} alt="Favicon preview" className="kv-site-preview-favicon" />
                     </>
                   ) : (
@@ -569,7 +654,7 @@ export default function AdminSiteSettingsCard({ initialSettings, onSaved }) {
 
               {ogImagePreviewUrl ? (
                 <>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  { }
                   <img src={ogImagePreviewUrl} alt="Open Graph preview" className="kv-popup-preview-image" />
                 </>
               ) : (

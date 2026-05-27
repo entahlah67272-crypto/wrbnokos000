@@ -481,7 +481,7 @@ export default function TopUpPage() {
                   className={`kv-payment-btn ${method === item.id ? "selected" : ""}`}
                   onClick={() => setMethod(item.id)}
                 >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  { }
                   <img src={item.icon} alt={item.label} />
                   <div className="kv-payment-name">{item.label}</div>
                   <div className="kv-payment-fee">
@@ -560,7 +560,7 @@ export default function TopUpPage() {
 
                     {qrisImageUrl && (
                       <div className="kv-qr-wrapper">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        { }
                         <img src={qrisImageUrl} alt="QRIS Code" className="kv-qr-img" />
                         
                         <button 

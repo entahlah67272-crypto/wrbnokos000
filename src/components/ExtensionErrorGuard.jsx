@@ -21,7 +21,7 @@ function shouldIgnore(errorMessage, stack, filename) {
   return isTargetMessage || comesFromExtension;
 }
 
-export default function ExtensionErrorGuard() {
+export default function ExtensionErrorGuard({ children }) {
   useEffect(() => {
     if (process.env.NODE_ENV !== "development") {
       return;
@@ -51,5 +51,6 @@ export default function ExtensionErrorGuard() {
     };
   }, []);
 
-  return null;
+  return <>{children}</>;
 }
+

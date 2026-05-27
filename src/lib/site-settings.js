@@ -10,6 +10,15 @@ const DEFAULT_SITE_ASSETS = {
   manifest512: "/icon-512.png"
 };
 
+const DEFAULT_AI_ASSISTANT_PROMPT = "Kamu adalah asisten virtual untuk website ARYANOKOS, sebuah platform untuk membeli nomor virtual dan top up saldo otomatis. Jawab pertanyaan pengguna dengan ramah, singkat, jelas, dan informatif. Gunakan bahasa Indonesia. Jika user bertanya tentang harga, saldo, order, OTP, atau pembayaran, arahkan mereka ke menu yang tepat tanpa meminta data sensitif.";
+const GROQ_MODEL_OPTIONS = new Set([
+  "qwen/qwen3-32b",
+  "qwen-2.5-coder-32b",
+  "llama-3.3-70b-versatile",
+  "deepseek-r1-distill-llama-70b",
+  "gemma2-9b-it"
+]);
+
 const DEFAULT_SITE_SETTINGS = {
   language: "id",
   siteName: process.env.NEXT_PUBLIC_SITE_NAME || "ARYANOKOS",
@@ -34,6 +43,13 @@ const DEFAULT_SITE_SETTINGS = {
   referralBonusAmount: 0,
   nokosServerStatus: {},
   paymentFees: {},
+  aiAssistantPrompt: DEFAULT_AI_ASSISTANT_PROMPT,
+  aiAssistantGreeting: "Halo! Saya adalah asisten virtual ARYANOKOS. Ada yang bisa saya bantu?",
+  aiAssistantModel: "qwen/qwen3-32b",
+  aiAssistantThinkingLevel: "HIGH",
+  aiAssistantGoogleSearchEnabled: true,
+  waConnectionMethod: "QR",
+  waPairingNumber: "",
   updatedAt: ""
 };
 
@@ -139,6 +155,23 @@ function bool(value) {
   return normalized === "true" || normalized === "1" || normalized === "yes" || normalized === "on";
 }
 
+function boundedText(value, fallback, maxLength = 8000) {
+  const normalized = text(value);
+  if (!normalized) {
+    return fallback;
+  }
+
+  return normalized.slice(0, maxLength);
+}
+
+function groqModel(value) {
+  const normalized = text(value);
+  if (!normalized || normalized.startsWith("gemini-")) {
+    return DEFAULT_SITE_SETTINGS.aiAssistantModel;
+  }
+  return normalized;
+}
+
 function normalizeTelegramNotificationTargets(value) {
   let list = [];
   if (Array.isArray(value)) {
@@ -240,12 +273,44 @@ export function normalizeSiteSettings(value) {
     referralBonusAmount: amount(raw.referralBonusAmount),
     nokosServerStatus: normalizeNokosServerStatus(raw.nokosServerStatus),
     paymentFees: normalizePaymentFees(raw.paymentFees),
+    aiAssistantPrompt: boundedText(raw.aiAssistantPrompt, DEFAULT_SITE_SETTINGS.aiAssistantPrompt),
+    aiAssistantGreeting: boundedText(raw.aiAssistantGreeting, DEFAULT_SITE_SETTINGS.aiAssistantGreeting, 500),
+    aiAssistantModel: groqModel(raw.aiAssistantModel),
+    aiAssistantThinkingLevel: text(raw.aiAssistantThinkingLevel) || "HIGH",
+    aiAssistantGoogleSearchEnabled: raw.aiAssistantGoogleSearchEnabled === undefined
+      ? DEFAULT_SITE_SETTINGS.aiAssistantGoogleSearchEnabled
+      : bool(raw.aiAssistantGoogleSearchEnabled),
+    waConnectionMethod: text(raw.waConnectionMethod) || "QR",
+    waPairingNumber: text(raw.waPairingNumber),
     updatedAt: text(raw.updatedAt)
   };
 }
 
-export function getSiteSettingsFromDb(db) {
-  return normalizeSiteSettings(db?.siteSettings);
+let siteSettingsCache = {
+  value: null,
+  expiresAt: 0
+};
+
+export function clearSiteSettingsCache() {
+  siteSettingsCache = { value: null, expiresAt: 0 };
+}
+
+export function getSiteSettingsFromDb(db, { useCache = false } = {}) {
+  const now = Date.now();
+  if (useCache && siteSettingsCache.value && siteSettingsCache.expiresAt > now) {
+    return JSON.parse(JSON.stringify(siteSettingsCache.value));
+  }
+
+  const settings = normalizeSiteSettings(db?.siteSettings);
+  
+  if (useCache) {
+    siteSettingsCache = {
+      value: JSON.parse(JSON.stringify(settings)),
+      expiresAt: now + 15_000 // 15s cache
+    };
+  }
+
+  return settings;
 }
 
 export function buildSiteTitleTemplate(settings) {

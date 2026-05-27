@@ -1,4 +1,5 @@
 import axios from "axios";
+import chalk from "chalk";
 import { extractOtpCode } from "@/lib/oceansim";
 
 const DEFAULT_RUANGOTP_INDO_BASE_URL = "https://api.ruangotp.site/api/v2";
@@ -146,6 +147,7 @@ function assertSuccessfulPayload(payload, fallbackMessage = "Provider RuangOTP I
 
 async function ruangOtpIndoGet(path, params = {}) {
   const url = `${getRuangOtpIndoBaseUrl()}${path}`;
+  console.log(chalk.blue(`[Server 4] GET Request: ${url}`), chalk.cyan(JSON.stringify(params)));
 
   try {
     const response = await axios.get(url, {
@@ -158,12 +160,14 @@ async function ruangOtpIndoGet(path, params = {}) {
     });
 
     const payload = response?.data;
+    console.log(chalk.green(`[Server 4] Response SUCCESS: ${path}`));
     assertSuccessfulPayload(payload);
     return payload;
   } catch (error) {
     const status = error?.response?.status || error?.status || 502;
     const payload = error?.response?.data || error?.payload || null;
     const message = extractProviderMessage(payload, error?.message || "Gagal menghubungi provider RuangOTP Indonesia.");
+    console.log(chalk.red(`[Server 4] Response ERROR: ${path} | Status: ${status} | Message: ${message}`));
     throw createRuangOtpIndoError(message, status, payload);
   }
 }
@@ -355,6 +359,8 @@ export async function createRuangOtpIndoOrder({ productCode, operatorId, expecte
   const normalizedOperatorId = String(operatorId || "").trim().toLowerCase();
   const normalizedExpectedPrice = toPositiveInteger(expectedPrice);
 
+  console.log(chalk.yellow(`[Server 4] Creating Order - Product: ${normalizedProductCode}, Operator: ${normalizedOperatorId}, ExpectedPrice: ${normalizedExpectedPrice}`));
+
   if (!normalizedProductCode) {
     throw createRuangOtpIndoError("Product code tidak valid.", 400);
   }
@@ -394,6 +400,8 @@ export async function createRuangOtpIndoOrder({ productCode, operatorId, expecte
     throw createRuangOtpIndoError("Response order RuangOTP Indonesia tidak lengkap.", 502, payload);
   }
 
+  console.log(chalk.green(`[Server 4] Order Created - ID: ${orderId}, Number: ${number}, Price: ${order?.price}`));
+
   return {
     orderId,
     number,
@@ -411,6 +419,8 @@ export async function getRuangOtpIndoOrderStatus(orderId) {
   if (!normalizedOrderId) {
     throw createRuangOtpIndoError("Order id tidak valid.", 400);
   }
+
+  console.log(chalk.yellow(`[Server 4] Checking Status - ID: ${normalizedOrderId}`));
 
   const payload = await ruangOtpIndoGet("/orders/check-status", {
     invoice_id: normalizedOrderId
@@ -434,6 +444,8 @@ export async function getRuangOtpIndoOrderStatus(orderId) {
   const finalStatus = otpCode ? "received" : rawStatus;
   const sms = otpCode ? `Kode OTP: ${otpCode}` : finalStatus === "active" || finalStatus === "waiting" ? "Kode OTP: Menunggu" : "";
 
+  console.log(chalk.cyan(`[Server 4] Status Check Result - ID: ${resolvedOrderId} | Status: ${finalStatus} | OTP: ${otpCode}`));
+
   return {
     orderId: resolvedOrderId,
     number: "",
@@ -447,6 +459,8 @@ export async function setRuangOtpIndoOrderStatus(orderId, status) {
   const normalizedOrderId = String(orderId || "").trim();
   const normalizedStatus = normalizeText(status);
 
+  console.log(chalk.yellow(`[Server 4] Cancelling Order - ID: ${normalizedOrderId}`));
+
   if (!normalizedOrderId) {
     throw createRuangOtpIndoError("Order id tidak valid.", 400);
   }
@@ -458,6 +472,8 @@ export async function setRuangOtpIndoOrderStatus(orderId, status) {
   const payload = await ruangOtpIndoGet("/orders/cancel", {
     invoice_id: normalizedOrderId
   });
+
+  console.log(chalk.green(`[Server 4] Order Cancelled - ID: ${normalizedOrderId}`));
 
   return {
     status: true,

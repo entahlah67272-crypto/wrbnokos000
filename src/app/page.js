@@ -7,9 +7,9 @@ import { useCurrentUser } from "@/hooks/useCurrentUser";
 import useSiteSettings from "@/hooks/useSiteSettings";
 import useMaintenanceStatus from "@/hooks/useMaintenanceStatus";
 import { getLocale, getUiCopy } from "@/lib/ui-copy";
-import AiAssistant from "@/components/AiAssistant";
 import { getAssetUrl } from "@/lib/assets";
 import StatusPage from "@/components/StatusPage";
+import { censorProfanity } from "@/lib/sanitization";
 
 function formatReviewDate(value, locale = "id-ID") {
   if (!value) {
@@ -279,7 +279,7 @@ export default function HomePage() {
             <div className="kv-home-steps-grid">
               {howToSteps.map((step) => (
                 <article key={step.id} className="kv-home-step-card">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  { }
                   <img
                     src={step.image}
                     alt={`${stepLabel} ${step.id} - ${stripStepPrefix(step.title) || step.title}`}
@@ -349,7 +349,7 @@ export default function HomePage() {
                         ))}
                       </div>
                     </div>
-                    <p>{review.comment || "-"}</p>
+                    <p>{censorProfanity(review.comment || "-")}</p>
                   </article>
                 ))}
               </div>
@@ -460,8 +460,6 @@ export default function HomePage() {
       </main>
 
       <AppBottomNav active="/" user={user} />
-      <AiAssistant />
     </div>
   );
 }
-
